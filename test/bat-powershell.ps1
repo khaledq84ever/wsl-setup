@@ -124,5 +124,32 @@ Test-Pw 'abc' 'abd' 'ERR:MISMATCH'
 Test-Pw 'Abc' 'abc' 'ERR:MISMATCH'
 Test-Pw '' '' 'ERR:EMPTY'
 
+# ---- 4. /resume after a restart ----
+Write-Host '=== PS RESUME: distro-name check and /resume passed through elevation ==='
+$resumeRe = ([regex]::Match(($lines -join "`n"), 'set "CHK_RE=(\^\[A-Za-z0-9\][^"]*)"')).Groups[1].Value
+if (-not $resumeRe) { Bad 'could not find the /resume CHK_RE pattern in the .bat' }
+foreach ($v in 'Ubuntu', 'Ubuntu-24.04', 'kali-linux', 'FedoraLinux-42', 'openSUSE-Tumbleweed', 'a', ('a' * 64)) { Test-Match $resumeRe $v 0 }
+foreach ($v in '', '-x', '.x', 'a b', 'a&b', 'a|b', 'no/such', 'a"b', 'a!b', '%x%', ('a' * 65), "a`nb") { Test-Match $resumeRe $v 1 }
+# The same rule inside the elevation snippet, which runs before :MATCHRE can.
+# Start-Process is replaced by a function that prints what it was given.
+$elev = Find-Snippet 'WSL_SETUP_RESUME_ASKED'
+$stub = 'function Start-Process { param($FilePath, $Verb, $ErrorAction, $ArgumentList) ' +
+        '"file=$FilePath|verb=$Verb|args=" + (@($ArgumentList) -join '','') }; '
+function Test-Elev([string]$asked, [string]$distro, [string]$wantArgs) {
+    $env:WSL_SETUP_SELF = 'C:\x\a & b!\wsl-setup.bat'
+    $env:WSL_SETUP_RESUME_ASKED = $asked; $env:WSL_SETUP_RESUME_DISTRO = $distro
+    $out = (& $pwshExe -NoProfile -Command ($stub + $elev) | Out-String).Trim()
+    $want = "file=C:\x\a & b!\wsl-setup.bat|verb=RunAs|args=$wantArgs"
+    if ($LASTEXITCODE -eq 0 -and $out -ceq $want) { Ok } else { Bad "elevation asked=[$asked] distro=[$distro]: [$out], want [$want]" }
+}
+Test-Elev ''  ''              ''
+Test-Elev ''  'Debian'        ''
+Test-Elev '1' 'Debian'        '/resume,Debian'
+Test-Elev '1' 'Ubuntu-24.04'  '/resume,Ubuntu-24.04'
+Test-Elev '1' ''              '/resume'
+Test-Elev '1' 'a&calc'        '/resume'
+Test-Elev '1' 'no such'       '/resume'
+Remove-Item Env:WSL_SETUP_SELF, Env:WSL_SETUP_RESUME_ASKED, Env:WSL_SETUP_RESUME_DISTRO -ErrorAction SilentlyContinue
+
 Write-Host "PS RESULTS: $script:pass passed, $script:fail failed"
 exit ([int]($script:fail -ne 0))

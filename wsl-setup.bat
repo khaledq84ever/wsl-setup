@@ -6,6 +6,14 @@ REM  only used as !SELF_DIR! and !SELF_PATH!, which keeps the value intact.
 setlocal DisableDelayedExpansion
 set "SELF_DIR=%~dp0"
 set "SELF_PATH=%~f0"
+REM  "wsl-setup.bat /resume <Distro>": written by resume.ps1 into RunOnce
+REM  when the user lets this tool restart Windows, so the setup continues
+REM  after the next sign-in. Read here, with delayed expansion off, inside
+REM  quotes; the name is checked with :MATCHRE before it is used anywhere.
+set "RESUME_ASKED="
+set "RESUME_DISTRO="
+if /i "%~1"=="/resume" set "RESUME_ASKED=1"
+if defined RESUME_ASKED set "RESUME_DISTRO=%~2"
 setlocal EnableDelayedExpansion
 title WSL Setup
 
@@ -45,7 +53,13 @@ fltmc >nul 2>&1
 if not "%errorlevel%"=="0" (
     echo This tool needs Administrator rights. Requesting elevation...
     set "WSL_SETUP_SELF=!SELF_PATH!"
-    powershell -NoProfile -Command "try { Start-Process -FilePath $env:WSL_SETUP_SELF -Verb RunAs -ErrorAction Stop } catch { exit 1 }"
+    REM  /resume is passed on to the elevated copy: after a restart, RunOnce
+    REM  starts this tool without admin rights. The distro name only goes
+    REM  along if it is a plain name; otherwise just /resume, and the elevated
+    REM  copy says the name is missing.
+    set "WSL_SETUP_RESUME_ASKED=!RESUME_ASKED!"
+    set "WSL_SETUP_RESUME_DISTRO=!RESUME_DISTRO!"
+    powershell -NoProfile -Command "try { $a = @(); if ($env:WSL_SETUP_RESUME_ASKED) { $a += '/resume'; if ($env:WSL_SETUP_RESUME_DISTRO -cmatch '^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$') { $a += $env:WSL_SETUP_RESUME_DISTRO } }; $p = @{ FilePath = $env:WSL_SETUP_SELF; Verb = 'RunAs'; ErrorAction = 'Stop' }; if ($a.Count) { $p.ArgumentList = $a }; Start-Process @p } catch { exit 1 }"
     if errorlevel 1 (
         echo.
         echo %CLR_RED%[ERROR]%CLR_RESET% Administrator rights were not granted - nothing was changed.
@@ -87,7 +101,7 @@ REM --- The helper files must sit next to this script. Check them all up
 REM     front, so a partial download fails here with a clear list instead of
 REM     halfway through an install.
 set "missing="
-for %%F in (setup-user.sh list-distros.ps1 install-distro.ps1 wait-distro.ps1 wsl-status.ps1 diag.ps1 preflight.ps1 start.bat) do (
+for %%F in (setup-user.sh list-distros.ps1 install-distro.ps1 wait-distro.ps1 wsl-status.ps1 diag.ps1 preflight.ps1 resume.ps1 start.bat) do (
     if not exist "!SELF_DIR!%%F" set "missing=!missing! %%F"
 )
 if defined missing (
@@ -97,6 +111,13 @@ if defined missing (
     pause
     exit /b 1
 )
+
+REM --- A "continue after restart" entry is only ever used once: remove it
+REM     at every start, whether this run came from it or not (a restart that
+REM     was cancelled with shutdown /a would otherwise open the tool again
+REM     at some later sign-in).
+powershell -NoProfile -ExecutionPolicy Bypass -File "!SELF_DIR!resume.ps1" -Action Clear >nul 2>&1
+if defined RESUME_ASKED goto RESUME
 
 REM --- Is WSL itself installed? (separate from any distro) ---
 REM  A failed install attempt comes back here rather than to :MENU: it may
@@ -166,9 +187,14 @@ goto MENU
 
 REM --- Distro list (main menu entry 1, and "install another") ---
 :DISTROMENU
+call :FETCHLIST
+goto SHOWMENU
+
+REM --- Fetch the distro list into DISTRONAME_n / DISTROFRIENDLY_n ---
 REM  The distro list only needs fetching once per run - a bad choice and
 REM  "install another" come back here, and wsl.exe --list --online is slow.
-if defined DISTROCOUNT goto SHOWMENU
+:FETCHLIST
+if defined DISTROCOUNT exit /b
 echo.
 echo   Fetching the list of available distros ...
 
@@ -205,6 +231,7 @@ if "!DISTROCOUNT!"=="0" (
     set "DISTROCOUNT=2"
     pause
 )
+exit /b
 
 :SHOWMENU
 cls
@@ -262,10 +289,7 @@ REM  check silently said "not installed" and a re-run then died trying to
 REM  install a distro that already exists. Every registered distro has a
 REM  DistributionName value under this key; the lookup is case-insensitive.
 REM  The name reaches PowerShell as an env var, never spliced into the command.
-set "alreadyInstalled=0"
-set "WSL_SETUP_DISTRO=!selectedName!"
-powershell -NoProfile -Command "$n = $env:WSL_SETUP_DISTRO; $hit = Get-ChildItem 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Lxss' -ErrorAction SilentlyContinue | Where-Object { $_.GetValue('DistributionName') -eq $n }; if ($hit) { exit 0 } else { exit 1 }"
-if "!errorlevel!"=="0" set "alreadyInstalled=1"
+call :ISINSTALLED
 
 REM  Before anything is typed or installed: can this PC run WSL 2 at all?
 REM  preflight.ps1 prints its own advice (virtualization off in the firmware,
@@ -280,9 +304,18 @@ if "!alreadyInstalled!"=="1" (
     echo continuing straight to account setup.
 ) else (
     powershell -NoProfile -ExecutionPolicy Bypass -File "!SELF_DIR!preflight.ps1"
-    if "!errorlevel!"=="3" goto PREFLIGHTWARN
+    set "preResult=!errorlevel!"
 )
+if "!alreadyInstalled!"=="0" if "!preResult!"=="4" goto PREFLIGHTRESTART
+if "!alreadyInstalled!"=="0" if "!preResult!"=="3" goto PREFLIGHTWARN
 goto ACCOUNT
+
+REM  Exit 4: Virtual Machine Platform was just turned on and Windows has not
+REM  restarted since - a restart is the fix, so offer to do it and continue
+REM  by itself. Declined: the usual "Continue anyway?".
+:PREFLIGHTRESTART
+call :OFFERRESTART
+if "!errorlevel!"=="0" goto RESTARTING
 
 REM  Compared with delayed expansion only, like the menus.
 :PREFLIGHTWARN
@@ -388,17 +421,7 @@ set "waitResult=!errorlevel!"
 
 if "!waitResult!"=="0" goto READY
 
-if "!waitResult!"=="2" (
-    echo %CLR_RED%[ERROR]%CLR_RESET% Windows needs a restart to finish enabling WSL.
-    echo         A pending-restart flag was detected - !selectedFriendly! cannot
-    echo         finish starting until you reboot. Restart your PC, then run
-    echo         this tool again and pick the same option - it will pick up
-    echo         where it left off.
-    echo         For help, choose 3 in the main menu: it saves a report you can send.
-    call :CLEARCREDS
-    pause
-    goto MENUFRESH
-)
+if "!waitResult!"=="2" goto WAITREBOOT
 
 echo %CLR_RED%[ERROR]%CLR_RESET% !selectedFriendly! did not become ready after 5 minutes.
 echo         Try launching it manually first: wsl -d !selectedName!
@@ -409,6 +432,29 @@ echo         For help, choose 3 in the main menu: it saves a report you can send
 call :CLEARCREDS
 pause
 goto MENUFRESH
+
+REM  Restart pending: offer to restart now and continue by itself after the
+REM  next sign-in. The credentials are cleared first - they are never kept
+REM  for after the restart, the user types them again.
+:WAITREBOOT
+echo %CLR_RED%[ERROR]%CLR_RESET% Windows needs a restart to finish enabling WSL.
+echo         A pending-restart flag was detected - !selectedFriendly! cannot
+echo         finish starting until you reboot. Restart your PC, then run
+echo         this tool again and pick the same option - it will pick up
+echo         where it left off.
+echo         For help, choose 3 in the main menu: it saves a report you can send.
+call :CLEARCREDS
+call :OFFERRESTART
+if "!errorlevel!"=="0" goto RESTARTING
+pause
+goto MENUFRESH
+
+REM  resume.ps1 has written the RunOnce entry and scheduled the restart, and
+REM  said so. Nothing is left to do here.
+:RESTARTING
+echo.
+pause
+exit /b
 
 :READY
 echo Creating user "!wslUser!" automatically ...
@@ -630,6 +676,83 @@ call "!SELF_DIR!start.bat" "!selectedName!"
 title WSL Setup
 goto ASKAGAIN
 
+REM --- Started as "wsl-setup.bat /resume <Distro>" after a restart ---
+REM  The name came from the command line: checked before anything uses it.
+REM  A registered distro goes straight on; otherwise it must be one that the
+REM  distro list offers (its friendly name comes from there). Then the usual
+REM  path from :GOTCHOICE: pre-flight, account questions, install, wait.
+:RESUME
+set "RESUME_ASKED="
+call :WSLSTATUS
+cls
+echo %CLR_CYAN%=========================================================%CLR_RESET%
+echo                 %CLR_BOLD%%CLR_CYAN%WSL AUTO SETUP%CLR_RESET%
+echo %CLR_CYAN%=========================================================%CLR_RESET%
+echo.
+if "!WSLSTATE!"=="OK" echo   %CLR_GREEN%[OK]%CLR_RESET% !WSLSTATUS!
+if "!WSLSTATE!"=="INFO" echo   %CLR_YELLOW%[INFO]%CLR_RESET% !WSLSTATUS!
+echo.
+echo   Continuing the setup after the restart.
+echo.
+set "CHK_VAL=!RESUME_DISTRO!"
+set "CHK_RE=^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$"
+call :MATCHRE
+if errorlevel 1 goto RESUMEBADNAME
+set "selectedName=!RESUME_DISTRO!"
+set "selectedFriendly=!RESUME_DISTRO!"
+call :ISINSTALLED
+if "!alreadyInstalled!"=="1" goto RESUMEASK
+call :FETCHLIST
+REM  A goto loop, not for /l: Wine's cmd cannot expand !NAME_%%i!.
+set "resumeIdx=0"
+:RESUMEFIND
+set /a resumeIdx+=1
+if !resumeIdx! GTR !DISTROCOUNT! goto RESUMENOTFOUND
+if /i not "!DISTRONAME_%resumeIdx%!"=="!RESUME_DISTRO!" goto RESUMEFIND
+set "selectedName=!DISTRONAME_%resumeIdx%!"
+set "selectedFriendly=!DISTROFRIENDLY_%resumeIdx%!"
+
+:RESUMEASK
+set "goOn="
+set /p goOn="Continue setting up !selectedFriendly! now? [y/n]: "
+if /i "!goOn!"=="y" goto GOTCHOICE
+if /i "!goOn!"=="n" goto MENU
+goto RESUMEASK
+
+:RESUMEBADNAME
+echo %CLR_YELLOW%[WARN]%CLR_RESET% The restart did not leave a distro name to continue with
+echo        ^("!RESUME_DISTRO!"^). Pick the distro again from the list.
+echo.
+pause
+goto DISTROMENU
+
+:RESUMENOTFOUND
+echo %CLR_YELLOW%[WARN]%CLR_RESET% "!RESUME_DISTRO!" is not installed and not in the list of distros
+echo        WSL offers. Pick the distro again from the list.
+echo.
+pause
+goto SHOWMENU
+
+REM --- Offer to restart Windows now and continue automatically ---
+REM  For selectedName. Exit 0 = the restart is scheduled (resume.ps1 said so
+REM  itself); 1 = declined or it did not work (resume.ps1 said why).
+:OFFERRESTART
+echo.
+echo   This tool can restart Windows for you and then continue by itself
+echo   after you sign in again, with !selectedFriendly!. The Linux username
+echo   and password are not saved: you type them again after the restart.
+echo   Save your open work first.
+:OFFERASK
+set "rs="
+set /p rs="Restart now and continue automatically? [y/n]: "
+if /i "!rs!"=="n" exit /b 1
+if /i not "!rs!"=="y" goto OFFERASK
+set "WSL_SETUP_SELF=!SELF_PATH!"
+set "WSL_SETUP_RESUME_DISTRO=!selectedName!"
+powershell -NoProfile -ExecutionPolicy Bypass -File "!SELF_DIR!resume.ps1" -Action Restart
+if "!errorlevel!"=="0" exit /b 0
+exit /b 1
+
 :END
 echo.
 echo %CLR_CYAN%=========================================================%CLR_RESET%
@@ -651,6 +774,15 @@ call :CLEARCREDS
 set "wslUser="
 pause
 goto MENU
+
+REM --- Is the distro named in selectedName registered for this account? ---
+REM  Sets alreadyInstalled to 1 or 0. See the note at :GOTCHOICE.
+:ISINSTALLED
+set "alreadyInstalled=0"
+set "WSL_SETUP_DISTRO=!selectedName!"
+powershell -NoProfile -Command "$n = $env:WSL_SETUP_DISTRO; $hit = Get-ChildItem 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Lxss' -ErrorAction SilentlyContinue | Where-Object { $_.GetValue('DistributionName') -eq $n }; if ($hit) { exit 0 } else { exit 1 }"
+if "!errorlevel!"=="0" set "alreadyInstalled=1"
+exit /b
 
 REM --- Ask wsl-status.ps1 whether WSL itself is installed ---
 REM  Sets WSLSTATE to OK / INFO and WSLSTATUS to the message, shown at the top

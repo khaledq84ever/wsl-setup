@@ -245,6 +245,34 @@ def main():
     PWD1, PWD2 = "New Linux password", "Confirm password"
     DEV = "[y/n]: "
     GO = "Continue anyway? [y/n]: "
+    OFFER = "Restart now and continue automatically? [y/n]: "
+    # resume.ps1's restart and RunOnce entry go to stand-ins: a shutdown.exe
+    # that records its arguments, and a test key instead of the real RunOnce.
+    fake_sd = os.path.join(work, "fake-shutdown.cmd")
+    with open(fake_sd, "w") as f:
+        f.write('@echo %*> "%E2E_SD_LOG%"\r\n@if "%E2E_SD_RC%"=="" (exit /b 0) else exit /b %E2E_SD_RC%\r\n')
+    RUNONCE = r"Software\wsl-setup-e2e-runonce"
+    def resume_env(tag, **more):
+        e = {"WSL_SETUP_RUNONCE_KEY": "HKCU:\\" + RUNONCE, "WSL_SETUP_SHUTDOWN_EXE": fake_sd,
+             "E2E_SD_LOG": os.path.join(work, f"sd-{tag}.txt")}
+        e.update(more)
+        return e
+    def runonce_value():
+        try:
+            k = winreg.OpenKey(winreg.HKEY_CURRENT_USER, RUNONCE)
+        except OSError:
+            return None
+        try:
+            return winreg.QueryValueEx(k, "WslSetupResume")
+        except OSError:
+            return None
+        finally:
+            winreg.CloseKey(k)
+    def drop_runonce():
+        try:
+            winreg.DeleteKey(winreg.HKEY_CURRENT_USER, RUNONCE)
+        except OSError:
+            pass
     BAD_VIRT = {"WSL_SETUP_PREFLIGHT_VMP": "Disabled", "WSL_SETUP_PREFLIGHT_HV": "False", "WSL_SETUP_PREFLIGHT_FW": "False"}
     finish = [["Registration complete.", None], [KEY, ""], [DEV, "n"], [MENU, "0"], ["Done.", None], [KEY, ""]]
     shown = []
@@ -451,8 +479,8 @@ def main():
             try:
                 st, out = run_scenario(f"wait-{name}", {"installed": [], "online": "utf16", "never_ready": True}, [
                     [MENU, "1"], [MENU, "6"], [USER, "dev"], [PWD1, PW], [PWD2, PW],
-                    [want, None], [KEY, ""], [MENU, "0"], ["Done.", None], [KEY, ""]],
-                    work, bindir, bash, extra_env=waits)
+                    [want, None]] + ([[OFFER, "n"]] if pending else []) + [[KEY, ""], [MENU, "0"], ["Done.", None], [KEY, ""]],
+                    work, bindir, bash, extra_env=dict(waits, **resume_env(name)))
             finally:
                 if pending:
                     winreg.DeleteKey(winreg.HKEY_CURRENT_USER, fake_key)
@@ -469,7 +497,97 @@ def main():
                   "credentials forwarded although the distro never started")
             n = sum(1 for c in calls(st) if c["argv"] == ["--version"])
             check(n == 2, f"WSL status checked {n} times, want 2 (start, and again after the failed wait)")
+            check((OFFER in out) == pending, "restart offer shown when it should not be, or missing")
+            check(runonce_value() is None and not os.path.exists(os.path.join(work, f"sd-{name}.txt")),
+                  "no restart was asked for, but a RunOnce entry or a shutdown call was made")
             if failed > before: shown.append(st)
+
+        # Restart pending -> y: the RunOnce entry (real registry, test key)
+        # and the restart. Then the entry's own command line is run the way
+        # Windows runs it at sign-in, from another folder: that proves the
+        # quoting for a folder with spaces, brackets, & and !, the /resume
+        # argument, and that the entry is removed at once.
+        print("=== WIN E2E 5-restart: restart pending -> y -> RunOnce entry + restart ===", flush=True)
+        drop_runonce()
+        winreg.CloseKey(winreg.CreateKey(winreg.HKEY_CURRENT_USER, fake_key))
+        try:
+            st, out = run_scenario("restart-y", {"installed": [], "online": "utf16", "never_ready": True}, [
+                [MENU, "1"], [MENU, "6"], [USER, "dev"], [PWD1, PW], [PWD2, PW],
+                ["Windows needs a restart", None], [OFFER, "y"], ["Windows restarts in 30 seconds.", None], [KEY, ""]],
+                work, bindir, bash, extra_env=dict(waits, **resume_env("y")))
+        finally:
+            winreg.DeleteKey(winreg.HKEY_CURRENT_USER, fake_key)
+            winreg.DeleteKey(winreg.HKEY_CURRENT_USER, fake_key.rsplit("\\", 1)[0])
+        before = failed
+        bat_path = os.path.join(st, APPDIR, "wsl-setup.bat")
+        want_entry = ('"' + os.path.join(os.environ["SystemRoot"], "System32", "cmd.exe") + '" /c ""'
+                      + bat_path + '" /resume Ubuntu-24.04"')
+        v = runonce_value()
+        # %~f0 may spell the temp folder differently (8.3 short names, case):
+        # compare the long form of the path, the rest exactly.
+        def long_path(p):
+            import ctypes
+            buf = ctypes.create_unicode_buffer(1024)
+            n = ctypes.windll.kernel32.GetLongPathNameW(p, buf, 1024)
+            return (buf.value if n else p).lower()
+        m = re.fullmatch(r'"(.+?)" /c ""(.+)" /resume Ubuntu-24\.04"', v[0]) if v else None
+        check(bool(m) and m.group(1).lower() == want_entry[1:].split('"', 1)[0].lower()
+              and long_path(m.group(2)) == long_path(bat_path), f"RunOnce entry {v!r}, want {want_entry!r}")
+        check(v is not None and v[1] == winreg.REG_SZ, f"RunOnce value type {v and v[1]}, want REG_SZ")
+        sd = read(os.path.join(work, "sd-y.txt"))
+        check("/r /t 30 /c" in sd and "WSL Setup will continue after the restart." in sd, f"shutdown got {sd!r}")
+        check(PW not in (v[0] if v else "") and "Done." not in out, "password in the entry, or went on after the restart")
+        if failed > before: shown.append(st)
+
+        print("=== WIN E2E 5-resume-exact: the RunOnce command line itself -> resumes, entry removed ===", flush=True)
+        before = failed
+        if v:
+            # Ready now (the restart "happened"); answer n, then exit.
+            json.dump({"installed": ["Ubuntu-24.04"], "online": "utf16"}, open(os.path.join(st, "state.json"), "w"))
+            env = dict(os.environ)
+            env.update({"E2E_STATE": st, "E2E_PYTHON": sys.executable, "E2E_FAKE": FAKE, "E2E_BASH": bash,
+                        "PATH": bindir + os.pathsep + os.environ["PATH"]})
+            env.update(resume_env("exact"))
+            # A string, not a list: CreateProcess gets exactly what RunOnce holds.
+            r = subprocess.run(v[0], input="n\r\n0\r\n\r\n", capture_output=True, text=True,
+                               cwd=os.environ["SystemRoot"], env=env, timeout=180)
+            exact = ANSI.sub("", r.stdout + r.stderr)
+            check("Continuing the setup after the restart." in exact, f"did not resume: {exact[-1500:]!r}")
+            check("Continue setting up Ubuntu-24.04 now? [y/n]:" in exact, "resume question missing")
+            check("These files are missing" not in exact, "the .bat did not find its own folder")
+            check(runonce_value() is None, "the RunOnce entry was not removed at start")
+            check(installs(st) == ["Ubuntu-24.04"], "resumed run installed something after n")
+        else:
+            bad("no RunOnce entry to run")
+        drop_runonce()
+        if failed > before: shown.append(st)
+
+        print("=== WIN E2E 5-resume: /resume Ubuntu-24.04 (registered) -> y -> account set up ===", flush=True)
+        st, out = run_scenario("resume", {"installed": ["Ubuntu-24.04"], "online": "utf16"}, [
+            ["Continue setting up Ubuntu-24.04 now? [y/n]: ", "y"], [USER, "dev"], [PWD1, PW], [PWD2, PW]] + finish,
+            work, bindir, bash, args=("/resume", "Ubuntu-24.04"), extra_env=resume_env("res"))
+        before = failed
+        check("Continuing the setup after the restart." in out, "resume banner missing")
+        check(installs(st) == [], f"resume installed {installs(st)}")
+        check(read(os.path.join(st, "root-Ubuntu-24.04", "chpasswd.log")).strip("\n") == "dev:" + PW, "account not set up")
+        check(not any(c["argv"][:2] == ["--list", "--online"] for c in calls(st)), "fetched the list for a registered distro")
+        check(leak(st) == "ok", "credential forwarding: " + leak(st))
+        if failed > before: shown.append(st)
+
+        print("=== WIN E2E 5-preflight-restart: VMP waits for a restart -> y -> RunOnce + restart ===", flush=True)
+        drop_runonce()
+        st, out = run_scenario("preflight-restart", {"installed": [], "online": "utf16"}, [
+            [MENU, "1"], [MENU, "6"], [OFFER, "y"], ["Windows restarts in 30 seconds.", None], [KEY, ""]],
+            work, bindir, bash, extra_env=dict(resume_env("pre"), WSL_SETUP_PREFLIGHT_VMP="EnablePending",
+                                               WSL_SETUP_PREFLIGHT_HV="True", WSL_SETUP_PREFLIGHT_FW="True"))
+        before = failed
+        check("[WARN] Virtual Machine Platform was just turned on" in out, "VMP warning missing")
+        check(USER not in out and installs(st) == [], "asked or installed before the restart")
+        v = runonce_value()
+        check(v is not None and v[0].endswith('wsl-setup.bat" /resume Ubuntu-24.04"'), f"RunOnce entry {v!r}")
+        check("/r /t 30" in read(os.path.join(work, "sd-pre.txt")), "restart not asked for")
+        drop_runonce()
+        if failed > before: shown.append(st)
 
         # Main menu 3 = diagnostics report, after a failed install: a password
         # has been typed in this window and must not reach the report or any
@@ -559,6 +677,10 @@ def main():
         if failed > before: shown.append(st)
     finally:
         clear_fake_lxss()
+        try:
+            winreg.DeleteKey(winreg.HKEY_CURRENT_USER, r"Software\wsl-setup-e2e-runonce")
+        except OSError:
+            pass
         if hidden:
             os.replace(hidden, SYS_WSL)
     for st in shown:

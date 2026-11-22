@@ -319,10 +319,21 @@ def fake_powershell(argv, env, stdin_lines):
         with Locked() as s:
             hit = n.lower() in [d.lower() for d in s["installed"]]
         return b"", b"", 0 if hit else 1
-    if "-Verb RunAs" in joined:
-        return b"", b"fake: elevation should not be needed (fltmc says admin)\n", 1
-
     args = list(argv)
+    elevate_log = None
+    if "RunAs" in joined:
+        # "not_admin" in the state: fltmc said "not elevated", so the .bat
+        # asks for elevation. Its real snippet runs, with Start-Process
+        # replaced by a function that records what would have been started.
+        with Locked() as s:
+            not_admin = s.get("not_admin")
+        if not not_admin:
+            return b"", b"fake: elevation should not be needed (fltmc says admin)\n", 1
+        k = args.index("-Command") + 1
+        args[k] = ("function Start-Process { param($FilePath, $Verb, $ErrorAction, $ArgumentList) "
+                   "[IO.File]::WriteAllText($env:E2E_ELEVATE_LOG, (ConvertTo-Json -Compress "
+                   "@{ file = $FilePath; verb = $Verb; args = @($ArgumentList | Where-Object { $_ }) })) }; " + args[k])
+        elevate_log = os.path.join(STATE, "elevate.json")
     pre = ""
     for k, a in enumerate(args):
         if k and args[k - 1] == "-File":
@@ -339,6 +350,8 @@ def fake_powershell(argv, env, stdin_lines):
         if k.upper() not in ("PATH", "HOME", "TEMP", "TMP", "PWD") and not k.startswith("="):
             child[k] = v
     child["PATH"] = os.path.join(HERE, "linuxbin") + ":" + os.environ["PATH"]
+    if elevate_log:
+        child["E2E_ELEVATE_LOG"] = elevate_log
     if stdin_lines is not None:
         p1, p2 = (stdin_lines + ["", ""])[:2]
         child["E2E_P1"], child["E2E_P2"] = p1, p2
@@ -371,7 +384,10 @@ def handle(reqdir):
         elif tool == "powershell":
             o, e, rc = fake_powershell(args, env, stdin_lines)
         elif tool == "fltmc":
-            o, e, rc = b"", b"", 0  # "we are elevated"
+            # "we are elevated" - unless the state says "not_admin"
+            with Locked() as s:
+                rc = 1 if s.get("not_admin") else 0
+            o, e = b"", b""
         else:
             o, e, rc = b"", f"fake: unknown tool {tool}\n".encode(), 127
     except Exception as ex:  # surface handler bugs in the test output

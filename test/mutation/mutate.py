@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """mutate.py - mutation run for the helper scripts wsl-setup.bat ships: the
-six PowerShell helpers and the two shell scripts that run inside the distro.
+seven PowerShell helpers and the two shell scripts that run inside the distro.
 
 For each helper it plants one deliberate bug at a time (wrong exit code,
 inverted check, a dropped argument, a removed safety step ...), runs that
@@ -10,7 +10,7 @@ in the tests, not in the helper.
 
   python3 test/mutation/mutate.py                 all helpers
   python3 test/mutation/mutate.py wait install    only these (wait, install, list, status,
-                                                  diag, preflight, user, devtools)
+                                                  diag, preflight, resume, user, devtools)
 
 PWSH=... picks the PowerShell (default pwsh); PWSH=powershell runs it on
 Windows PowerShell 5.1, as the CI "mutation" job does. Mutants marked PS51
@@ -168,7 +168,6 @@ PREFLIGHT = [
  ("a running hypervisor no longer overrides the firmware flag", "if ($hv -ne 'True' -and $fw -eq 'False') {", "if ($fw -eq 'False') {"),
  ("an unreadable firmware flag counts as off", "if ($hv -ne 'True' -and $fw -eq 'False') {", "if ($hv -ne 'True' -and $fw -ne 'True') {"),
  ("virtualization off is no warning", "    $warn = $true\n    Say '[WARN]' Yellow @(\n        'Virtualization", "    Say '[WARN]' Yellow @(\n        'Virtualization"),
- ("restart due is no warning", "    $warn = $true\n    Say '[WARN]' Yellow @(\n        'Virtual Machine Platform was", "    Say '[WARN]' Yellow @(\n        'Virtual Machine Platform was"),
  ("restart due not recognised", "if ($vmp -eq 'EnablePending') {", "if ($vmp -eq 'NoSuchState') {"),
  ("DisablePending not treated as off", " -or $vmp -eq 'DisablePending') {", ") {"),
  ("VMP off not explained", "} elseif ($vmp -eq 'Disabled' -or", "} elseif ($vmp -eq 'NoSuchState' -or"),
@@ -180,6 +179,32 @@ PREFLIGHT = [
  ("first line of each message dropped", "    Write-Host (' ' + $lines[0])\n", "    Write-Host ''\n"),
  ("rest of each message dropped", "@($lines | Select-Object -Skip 1)", "@($lines | Select-Object -Skip 99)"),
  ("header dropped", "Write-Host 'Checking that this PC can run WSL 2 ...'\n", ""),
+ ("restart due exits 3 (no restart offered)", "if ($restartDue) { exit 4 }", "if ($restartDue) { exit 3 }"),
+ ("restart due never set", "    $restartDue = $true\n", ""),
+ ("restart due checked after the plain warning", "if ($restartDue) { exit 4 }\nif ($warn) { exit 3 }", "if ($warn) { exit 3 }\nif ($restartDue) { exit 4 }"),
+]
+
+RESUME = [
+ ("distro name not checked", "if ($Distro -cnotmatch '^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$') {", "if ($false) {"),
+ ("distro name check not anchored", "'^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$'", "'[A-Za-z0-9][A-Za-z0-9._-]{0,63}'"),
+ ("distro name check case-insensitive dash rule loosened", "'^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$'", "'^[A-Za-z0-9._-]{1,64}$'"),
+ ("% in path allowed", " -or $BatPath.Contains('%')", ""),
+ ("relative path allowed", " -or -not ($BatPath -match '^[A-Za-z]:\\\\|^\\\\\\\\')", ""),
+ ("no 260-character limit", "if ($cmd.Length -gt 260) {", "if ($false) {"),
+ ("limit off by one", "if ($cmd.Length -gt 260) {", "if ($cmd.Length -ge 260) {"),
+ ("outer quotes for cmd /c dropped", "'\" /c \"\"' + $BatPath + '\" /resume ' + $Distro + '\"'", "'\" /c \"' + $BatPath + '\" /resume ' + $Distro"),
+ ("/resume dropped from the entry", "'\" /resume ' + $Distro", "'\" ' + $Distro"),
+ ("entry not removed when the restart fails", "if (-not $started) {\n    try { Remove-Entry } catch { }\n", "if (-not $started) {\n"),
+ ("failed restart exits 0", "'yourself, then run this tool again and pick the same distro.')\n    exit 1", "'yourself, then run this tool again and pick the same distro.')\n    exit 0"),
+ ("shutdown exit code ignored", "$started = ($LASTEXITCODE -eq 0)", "$started = $true"),
+ ("restart delay not passed", "/r /t $DelaySec /c", "/r /c"),
+ ("refusal exits 0", "                               'tool again and pick the same distro.'))\n    exit 1", "                               'tool again and pick the same distro.'))\n    exit 0"),
+ ("Clear does nothing", "if ($Action -eq 'Clear') {\n    try { Remove-Entry } catch { }", "if ($Action -eq 'Clear') {"),
+ ("WIN: Clear leaves the registry entry", "    Remove-ItemProperty -LiteralPath $RunOnceKey -Name $ValueName -ErrorAction SilentlyContinue\n", "\n"),
+ ("env hook for the store file ignored", "[string]$StoreFile = $env:WSL_SETUP_RUNONCE_FILE,", "[string]$StoreFile = '',"),
+ ("WIN: value written as ExpandString", "-PropertyType String -Force", "-PropertyType ExpandString -Force"),
+ ("WIN: entry written to the wrong key", "        'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\RunOnce' }),", "        'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Run' }),"),
+ ("OK message dropped", "Say '[OK]' Green @(", "$null = @("),
 ]
 
 TARGETS = {
@@ -189,6 +214,7 @@ TARGETS = {
     "status":  ("wsl-status.ps1",     "wsl-status.tests.ps1",   STATUS),
     "diag":    ("diag.ps1",           "diag.tests.ps1",         DIAG),
     "preflight": ("preflight.ps1",    "preflight.tests.ps1",    PREFLIGHT),
+    "resume":  ("resume.ps1",         "resume.tests.ps1",       RESUME),
     "user":     ("setup-user.sh",      "run-tests.sh", USER),
     "devtools": ("setup-dev-tools.sh", "run-tests.sh", DEVTOOLS),
 }
