@@ -723,8 +723,8 @@ wsl.exe -d !selectedName! -u root -- sed -i "s/\r$//" "!TMPSCRIPT!"
 if not "!errorlevel!"=="0" goto COPYFAIL
 REM  Forward the credentials into exactly this one call, then stop at once.
 REM  Otherwise every later wsl.exe call in this window - including
-REM  setup-dev-tools.sh, which pipes installers from the internet into a
-REM  shell - would still receive PASS_B64 in its environment.
+REM  setup-dev-tools.sh, which runs installers from the internet - would
+REM  still receive PASS_B64 in its environment.
 if defined origWSLENV (
     set "WSLENV=USER_B64:PASS_B64:!origWSLENV!"
 ) else (

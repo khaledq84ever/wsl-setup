@@ -397,7 +397,7 @@ def main():
         # which is on for the runner -> the built-in-WSL line.
         check("[OK] WSL is installed - built-in Windows version" in out, "feature-based WSL check not shown")
         check("[offline list, cached 2026-12-28]" in out, "offline catalog note missing")
-        check("1.  Ubuntu" in out and "8.  Debian GNU/Linux" in out, "fallback menu not shown")
+        check("1.  Ubuntu" in out and "13.  Debian GNU/Linux" in out, "fallback menu not shown")
         check("Selected: Ubuntu   [wsl.exe --install -d Ubuntu]" in out, "wrong fallback selection")
         check(installs(st) == ["Ubuntu"], f"installed {installs(st)}")
         if failed > before: shown.append(st)
