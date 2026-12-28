@@ -246,6 +246,29 @@ SELFCHECK = [
  ("docker hello-world skipped", "$r = Run @('-d', $Distro, '-u', $User, '--', 'docker', 'run', '--rm', 'hello-world')", "$r = @{ Code = 0; Out = '' }"),
 ]
 
+MANAGE = [
+ ("removal not confirmed", "if ($env:WSL_SETUP_CONFIRM -cne $name) {", "if ($false) {"),
+ ("confirmation ignores case", "$env:WSL_SETUP_CONFIRM -cne $name", "$env:WSL_SETUP_CONFIRM -ine $name"),
+ ("removal not verified", "if ($left) { Fail", "if ($false) { Fail"),
+ ("app-owned distros can be managed", "if ($Name -match '^(docker", "if ($false -and $Name -match '^(docker"),
+ ("odd names can be managed", "if ($Name -cnotmatch '^[A-Za-z0-9]", "if ($false -and $Name -cnotmatch '^[A-Za-z0-9]"),
+ ("lock not applied to actions", "if ($lock) { Fail", "if ($false) { Fail"),
+ ("lock not applied to pick", "if (Get-Lock $name) { exit 1 }", ""),
+ ("pick off by one", "[int]$env:WSL_SETUP_PICK - 1]", "[int]$env:WSL_SETUP_PICK - 2]"),
+ ("list not sorted", "@($all | Sort-Object Name)", "@($all)"),
+ ("distro looked up ignoring case", "$_.Name -ceq $env:WSL_SETUP_DISTRO", "$_.Name -ieq $env:WSL_SETUP_DISTRO"),
+ ("wsl.exe exit code ignored", "return ($p.ExitCode -eq 0)", "return $true"),
+ ("no free-space check", "$free -lt $size -and", "$false -and"),
+ ("free-space limit off by one", "$free -lt $size -and", "$free -le $size -and"),
+ ("free-space answer ignored", " -and $env:WSL_SETUP_EXPORT_FORCE -ne '1'", ""),
+ ("half a backup looks finished", "$part = $file + '.partial'", "$part = $file"),
+ ("empty backup accepted", " -and (Get-Item -LiteralPath $part).Length -gt 0", ""),
+ ("failed backup left behind", "    Remove-Item -LiteralPath $part -Force -ErrorAction SilentlyContinue\n", ""),
+ ("backup path not quoted", '--export $name `"$part`""', '--export $name $part"'),
+ ("relative folder accepted", "if (-not [IO.Path]::IsPathRooted($dir)) {", "if ($false) {"),
+ ("quotes in the folder kept", ".Replace('\"', '')", ""),
+ ("distro not stopped before the backup", '[void](Invoke-Wsl "--terminate $name")\n', ""),
+]
 TARGETS = {
     "wait":    ("wait-distro.ps1",    "install-wait.tests.ps1", WAIT),
     "install": ("install-distro.ps1", "install-wait.tests.ps1", INSTALL),
@@ -255,6 +278,7 @@ TARGETS = {
     "preflight": ("preflight.ps1",    "preflight.tests.ps1",    PREFLIGHT),
     "resume":  ("resume.ps1",         "resume.tests.ps1",       RESUME),
     "selfcheck": ("selfcheck.ps1",   "selfcheck.tests.ps1",    SELFCHECK),
+    "manage":  ("manage.ps1",         "manage.tests.ps1",       MANAGE),
     "user":     ("setup-user.sh",      "run-tests.sh", USER),
     "devtools": ("setup-dev-tools.sh", "run-tests.sh", DEVTOOLS),
 }

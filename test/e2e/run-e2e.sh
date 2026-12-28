@@ -317,6 +317,32 @@ if [ "${SKIPPED:-0}" != 1 ]; then
 fi
 end_scenario
 
+echo "=== E2E 7-manage: menu 4 -> default, backup, wrong name, remove, update, shut down ==="
+YN='"[y/n]: "'; SAVE='"Save the backup in: "'; DEL='"or press Enter to cancel: "'
+run_scenario "manage" '{"installed":["Debian","Ubuntu","docker-desktop"],"online":"utf16","default":"Ubuntu"}' "[
+  [$MENU, \"4\"], [$MENU, \"2\"], [\"is not a distro you can manage here\", null], [$KEY, \"\"],
+  [$MENU, \"1&echo INJECTED\"], [$KEY, \"\"],
+  [$MENU, \"1\"], [$MENU, \"9\"], [$MENU, \"2\"], [\"Debian is now the default\", null], [$KEY, \"\"],
+  [$MENU, \"1\"], [$MENU, \"3\"], [$SAVE, \"0\"],
+  [$MENU, \"1\"], [$MENU, \"3\"], [$SAVE, \"$WORK/my backups\"], [\"Backup saved: \", null], [$KEY, \"\"],
+  [$MENU, \"1\"], [$MENU, \"4\"], [$DEL, \"\"],
+  [$MENU, \"1\"], [$MENU, \"4\"], [$DEL, \"debian\"], [\"nothing was removed\", null], [$KEY, \"\"],
+  [$MENU, \"3\"], [$MENU, \"4\"], [$DEL, \"Ubuntu\"], [\"Ubuntu and everything in it was removed\", null], [$KEY, \"\"],
+  [$MENU, \"u\"], [$YN, \"n\"], [$MENU, \"u\"], [$YN, \"x\"], [$YN, \"y\"], [\"WSL is up to date\", null], [$KEY, \"\"],
+  [$MENU, \"s\"], [$YN, \"y\"], [\"WSL is shut down\", null], [$KEY, \"\"],
+  [$MENU, \"0\"], [$MENU, \"0\"], [\"Done.\", null], [$KEY, \"\"]]"
+if [ "${SKIPPED:-0}" != 1 ]; then
+    hasnt 'INJECTED'
+    ACTS=$(python3 -c '
+import json, sys
+print(" ".join("%s:%s" % (a[0], a[1] if len(a) > 1 else "") for a in (json.loads(l)["argv"] for l in open(sys.argv[1]))
+      if a and a[0] in ("--set-default", "--export", "--unregister", "--update", "--shutdown")))' "$ST/calls.jsonl")
+    [ "$ACTS" = "--set-default:Debian --export:Debian --unregister:Ubuntu --update: --shutdown:" ] && ok || bad "wsl was asked [$ACTS]"
+    TARS=("$WORK/my backups"/*)
+    [ "${#TARS[@]}" = 1 ] && [ "$(cat "${TARS[0]}")" = "fake tar of Debian" ] && ok || bad "backup files: ${TARS[*]}"
+fi
+end_scenario
+
 # Before anything is typed: preflight.ps1 warns that virtualization is off
 # (its lookups replaced by env hooks - Wine has none of them) and the user
 # answers n -> back to the main menu, nothing asked, nothing installed.

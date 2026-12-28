@@ -209,7 +209,7 @@ REM --- The helper files must sit next to this script. Check them all up
 REM     front, so a partial download fails here with a clear list instead of
 REM     halfway through an install.
 set "missing="
-for %%F in (setup-user.sh list-distros.ps1 install-distro.ps1 wait-distro.ps1 wsl-status.ps1 diag.ps1 preflight.ps1 resume.ps1 selfcheck.ps1 start.bat) do (
+for %%F in (setup-user.sh list-distros.ps1 install-distro.ps1 wait-distro.ps1 wsl-status.ps1 diag.ps1 preflight.ps1 resume.ps1 selfcheck.ps1 manage.ps1 start.bat) do (
     if not exist "!SELF_DIR!%%F" set "missing=!missing! %%F"
 )
 if defined missing (
@@ -274,6 +274,7 @@ echo.
 echo   1.  Install a Linux distro
 echo   2.  Start WSL - open the distro you already installed
 echo   3.  Save a diagnostics report - to send when asking for help
+echo   4.  Manage installed distros - back up, remove, set default, update
 echo   0.  Exit
 echo.
 echo   First time installing WSL on this PC? A restart may be
@@ -290,6 +291,7 @@ if "!choice!"=="0" goto END
 if "!choice!"=="1" goto DISTROMENU
 if "!choice!"=="2" goto STARTWSL
 if "!choice!"=="3" goto DIAG
+if "!choice!"=="4" goto MANAGE
 echo.
 echo %CLR_RED%[ERROR]%CLR_RESET% "!choice!" is not a valid option.
 echo.
@@ -334,6 +336,134 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "!SELF_DIR!diag.ps1"
 echo.
 pause
 goto MENU
+
+REM --- Menu entry "Manage installed distros": manage.ps1 lists them and does
+REM     the work, this part only asks. Everything typed reaches it as an
+REM     environment variable. A name comes back from -Action Pick, which only
+REM     ever prints plain ones (letters, digits, dot, dash, underscore).
+:MANAGE
+call :CLEARCREDS
+cls
+echo %CLR_CYAN%=========================================================%CLR_RESET%
+echo   %CLR_BOLD%%CLR_CYAN%Manage installed distros%CLR_RESET%
+echo %CLR_CYAN%=========================================================%CLR_RESET%
+echo.
+powershell -NoProfile -ExecutionPolicy Bypass -File "!SELF_DIR!manage.ps1" -Action List
+echo.
+echo   Type a number to manage that distro, or:
+echo   u.  Update WSL
+echo   s.  Shut down WSL - stops every distro
+echo   0.  Back
+echo.
+set "choice="
+set /p choice="Choose an option: "
+if "!choice!"=="0" goto MENUFRESH
+if /i "!choice!"=="u" goto MANAGEUPDATE
+if /i "!choice!"=="s" goto MANAGESHUTDOWN
+set "WSL_SETUP_PICK=!choice!"
+set "manageName="
+for /f "usebackq delims=" %%N in (`powershell -NoProfile -ExecutionPolicy Bypass -File "!SELF_DIR!manage.ps1" -Action Pick`) do set "manageName=%%N"
+set "WSL_SETUP_PICK="
+if defined manageName goto MANAGEONE
+echo.
+echo %CLR_RED%[ERROR]%CLR_RESET% "!choice!" is not a distro you can manage here.
+echo.
+pause
+goto MANAGE
+
+:MANAGEUPDATE
+echo.
+echo   Updating can stop running distros. Save your work in them first.
+call :ASKYES "Update WSL now? [y/n]: "
+if not defined saidYes goto MANAGE
+powershell -NoProfile -ExecutionPolicy Bypass -File "!SELF_DIR!manage.ps1" -Action Update
+goto MANAGEDONE
+
+:MANAGESHUTDOWN
+echo.
+echo   This stops every running distro, and Docker Desktop if it uses WSL.
+echo   Save your work in them first.
+call :ASKYES "Shut down WSL now? [y/n]: "
+if not defined saidYes goto MANAGE
+powershell -NoProfile -ExecutionPolicy Bypass -File "!SELF_DIR!manage.ps1" -Action Shutdown
+
+:MANAGEDONE
+echo.
+pause
+goto MANAGE
+
+:MANAGEONE
+set "WSL_SETUP_DISTRO=!manageName!"
+echo.
+echo   !manageName!
+echo   1.  Open it
+echo   2.  Make it the default - the one that "wsl" opens
+echo   3.  Back it up to a file
+echo   4.  Remove it - deletes everything in it
+echo   0.  Back
+echo.
+set "choice="
+set /p choice="Choose an option: "
+if "!choice!"=="0" goto MANAGE
+if "!choice!"=="1" goto MANAGEOPEN
+if "!choice!"=="2" goto MANAGEDEFAULT
+if "!choice!"=="3" goto MANAGEEXPORT
+if "!choice!"=="4" goto MANAGEREMOVE
+echo.
+echo %CLR_RED%[ERROR]%CLR_RESET% "!choice!" is not a valid option.
+goto MANAGEONE
+
+:MANAGEOPEN
+echo.
+call "!SELF_DIR!start.bat" !manageName!
+title WSL Setup
+goto MANAGE
+
+:MANAGEDEFAULT
+echo.
+powershell -NoProfile -ExecutionPolicy Bypass -File "!SELF_DIR!manage.ps1" -Action Default
+goto MANAGEDONE
+
+:MANAGEEXPORT
+echo.
+echo   The backup is one .tar file with everything in !manageName!.
+echo   Programs running in it are stopped first.
+echo   Press Enter for the folder wsl-backups in your user folder, type
+echo   another folder like D:\backups, or 0 to cancel.
+echo.
+set "WSL_SETUP_EXPORT_DIR="
+set "WSL_SETUP_EXPORT_FORCE="
+set /p WSL_SETUP_EXPORT_DIR="Save the backup in: "
+if "!WSL_SETUP_EXPORT_DIR!"=="0" goto MANAGE
+echo.
+:MANAGEEXPORTRUN
+powershell -NoProfile -ExecutionPolicy Bypass -File "!SELF_DIR!manage.ps1" -Action Export
+if not "!errorlevel!"=="3" goto MANAGEDONE
+if defined WSL_SETUP_EXPORT_FORCE goto MANAGEDONE
+call :ASKYES "Try anyway? [y/n]: "
+if not defined saidYes goto MANAGE
+set "WSL_SETUP_EXPORT_FORCE=1"
+goto MANAGEEXPORTRUN
+
+REM  The typed name is compared in manage.ps1, not here: that way there is
+REM  no path to "wsl --unregister" that skips the check.
+:MANAGEREMOVE
+echo.
+echo %CLR_YELLOW%[WARN]%CLR_RESET% This permanently deletes !manageName!: every file, program
+echo        and account in it. It cannot be undone. To keep a copy, press
+echo        Enter now and back it up first.
+echo.
+set "WSL_SETUP_CONFIRM="
+set /p WSL_SETUP_CONFIRM="Type the distro's name to delete it, or press Enter to cancel: "
+if not defined WSL_SETUP_CONFIRM goto MANAGE
+echo.
+powershell -NoProfile -ExecutionPolicy Bypass -File "!SELF_DIR!manage.ps1" -Action Remove
+set "removeResult=!errorlevel!"
+set "WSL_SETUP_CONFIRM="
+if not "!removeResult!"=="0" goto MANAGEDONE
+REM  The install list is fetched once per run: drop its [installed] mark.
+if defined DISTROCOUNT for /l %%i in (1,1,!DISTROCOUNT!) do if /i "!DISTRONAME_%%i!"=="!manageName!" set "DISTROINSTALLED_%%i="
+goto MANAGEDONE
 
 REM --- Distro list (main menu entry 1, and "install another") ---
 :DISTROMENU
@@ -1298,6 +1428,16 @@ if defined AUTO_MODE (
 set "wslUser="
 pause
 goto MENU
+
+REM --- Ask a y/n question until it is answered; saidYes is set for y ---
+:ASKYES
+set "saidYes="
+set "yn="
+set /p yn=%1
+if /i "!yn!"=="y" set "saidYes=1"
+if /i "!yn!"=="y" exit /b
+if /i "!yn!"=="n" exit /b
+goto ASKYES
 
 REM --- Is the distro named in selectedName registered for this account? ---
 REM  Sets alreadyInstalled to 1 or 0. See the note at :GOTCHOICE.

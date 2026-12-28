@@ -126,6 +126,27 @@ def register_lxss(name):
     winreg.CloseKey(k)
 
 
+def unregister_lxss(name):
+    """Deletes only keys the tests made themselves (E2EFake)."""
+    if not ON_WINDOWS:
+        p = os.path.join(STATE, "lxss.txt")   # what manage.ps1 reads instead
+        rows = [l for l in open(p) if l.split("|")[0] != name]
+        open(p, "w").writelines(rows)
+        return
+    import winreg
+    with winreg.OpenKey(winreg.HKEY_CURRENT_USER, LXSS, 0, winreg.KEY_ALL_ACCESS) as k:
+        subs = [winreg.EnumKey(k, i) for i in range(winreg.QueryInfoKey(k)[0])]
+        for sub in subs:
+            try:
+                with winreg.OpenKey(k, sub) as sk:
+                    hit = (winreg.QueryValueEx(sk, "E2EFake")[0] == 1
+                           and winreg.QueryValueEx(sk, "DistributionName")[0] == name)
+            except OSError:
+                hit = False
+            if hit:
+                winreg.DeleteKey(k, sub)
+
+
 def users(root):
     try:
         return [l.strip() for l in open(os.path.join(root, "etc/passwd")) if l.strip()]
@@ -196,8 +217,23 @@ def fake_wsl(argv, env):
         with Locked() as s:
             s["default"] = argv[1]
         return out("")
-    if argv and argv[0] == "--terminate":
+    if argv and argv[0] in ("--terminate", "--shutdown", "--update"):
         return out("")
+    if argv and argv[0] == "--export":
+        with Locked() as s:
+            known, fails = argv[1] in s["installed"], s.get("export_fail")
+        if not known:
+            return err("There is no distribution with the supplied name.\r\n", -1)
+        with open(argv[2], "wb") as f:
+            f.write(b"fake tar of " + argv[1].encode())
+        return err("Error code: Wsl/E_FAIL\r\n", -1) if fails else out("")
+    if argv and argv[0] == "--unregister":
+        with Locked() as s:
+            if argv[1] not in s["installed"]:
+                return err("There is no distribution with the supplied name.\r\n", -1)
+            s["installed"].remove(argv[1])
+        unregister_lxss(argv[1])
+        return out("Unregistering.\r\n")
 
     # -d NAME / -u USER / -- CMD...
     distro = user = None
@@ -386,6 +422,11 @@ def fake_powershell(argv, env, stdin_lines):
     for k, v in env.items():
         if k.upper() not in ("PATH", "HOME", "TEMP", "TMP", "PWD") and not k.startswith("="):
             child[k] = v
+    if "manage.ps1" in joined:   # no registry here: hand it the fake's distros
+        with Locked() as s:
+            rows = "".join(f"{n}|2||{'default' if n == s['default'] else ''}\n" for n in s["installed"])
+        child["WSL_SETUP_LXSS_FILE"] = os.path.join(STATE, "lxss.txt")
+        open(child["WSL_SETUP_LXSS_FILE"], "w").write(rows)
     child["PATH"] = os.path.join(HERE, "linuxbin") + ":" + os.environ["PATH"]
     if elevate_log:
         child["E2E_ELEVATE_LOG"] = elevate_log
