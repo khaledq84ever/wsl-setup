@@ -231,11 +231,11 @@ jobs:
         run: |
           mkdir out
           for i in debian:stable kalilinux/kali-rolling fedora:latest almalinux:10 oraclelinux:9 archlinux:latest opensuse/tumbleweed opensuse/leap:16.0; do
-            ( docker run --rm -v "$PWD:/repo:ro" "$i" bash /repo/test/distro-image.sh > "out/${i//\//_}" 2>&1; echo "$i exit $?" >> "out/${i//\//_}" ) &
+            ( docker run --rm -v "$PWD:/repo:ro" "$i" bash /repo/test/distro-image.sh && echo "$i passed" || echo "$i FAILED" ) > "out/${i//\//_}" 2>&1 &
           done
           wait
           cat out/*
-          ! grep -hE ' exit [1-9]' out/*
+          [ "$(cat out/* | grep -c ' passed$')" = 8 ]
 
   # What most people do: no options, Enter for the recommended distro.
   real-wsl-oneclick:
