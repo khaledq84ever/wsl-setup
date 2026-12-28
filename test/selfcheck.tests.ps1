@@ -11,7 +11,7 @@ $fakeBody = @'
 all="$*"
 echo "bash: no job control in this shell" >&2
 if [ -n "$FAIL_MATCH" ]; then
-  case "$all" in *"$FAIL_MATCH"*) exit 1;; esac
+  case "$all" in *"$FAIL_MATCH"*) exit "${FAIL_CODE:-1}";; esac
 fi
 case "$all" in
   *"whoami"*) printf '%s\n' "${WHOAMI_OUT:-dev}"; exit 0;;
@@ -34,7 +34,7 @@ function Test-Sc([string]$label, [string[]]$a, [int]$wantCode, [string[]]$want, 
     if ($r.Err.Trim() -eq '') { Ok } else { Bad "${label}: stderr [$($r.Err)]" }
     if ($out -notmatch '[^\x00-\x7F]') { Ok } else { Bad "${label}: non-ASCII output" }
 }
-function Clear-Knobs { Remove-Item Env:FAIL_MATCH, Env:WHOAMI_OUT, Env:SYSTEMD_OUT -ErrorAction SilentlyContinue }
+function Clear-Knobs { Remove-Item Env:FAIL_MATCH, Env:FAIL_CODE, Env:WHOAMI_OUT, Env:SYSTEMD_OUT -ErrorAction SilentlyContinue }
 function With-Knobs([hashtable]$h) { Clear-Knobs; foreach ($k in $h.Keys) { Set-Item "Env:$k" $h[$k] } }
 
 Write-Host '=== SELFCHECK: everything works ==='
@@ -82,6 +82,12 @@ Test-Sc 'sudo needs a password' @('-Distro', 'Dev', '-User', 'dev', '-Tools', 'n
 Test-Sc 'sudo asks, as chosen' @('-Distro', 'Dev', '-User', 'dev', '-Tools', 'no', '-Sudo', 'password') 0 @(
     'PASS|sudo asks for the password, as chosen', '5 passed, 0 warnings') @('WARN|')
 Clear-Knobs
+foreach ($m in 'password', 'nopasswd') {
+    With-Knobs @{ FAIL_MATCH = 'sudo -n'; FAIL_CODE = '127' }
+    Test-Sc "no sudo at all, $m" @('-Distro', 'Dev', '-User', 'dev', '-Tools', 'no', '-Sudo', $m) 1 @(
+        'FAIL|sudo is not installed') @('PASS|sudo', 'WARN|')
+    Clear-Knobs
+}
 Test-Sc 'sudo does not ask although chosen' @('-Distro', 'Dev', '-User', 'dev', '-Tools', 'no', '-Sudo', 'password') 0 @(
     'WARN|sudo does not ask for the password') @('FAIL|')
 

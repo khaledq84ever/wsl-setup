@@ -22,6 +22,14 @@ bad() { fail=$((fail + 1)); echo "  FAIL: $1"; }
 as_user() { chroot --userspec="$U:$(id -g "$U")" --groups="$(id -G "$U" | tr ' ' ,)" / env HOME="/home/$U" USER="$U" LOGNAME="$U" "$@" 2>/tmp/err; }
 setup() { USER_B64=$(printf '%s' "$U" | base64 -w0) PASS_B64=$(printf '%s' "$PW" | base64 -w0) SUDO_MODE="$1" bash "$REPO/setup-user.sh"; }
 
+# Images come without sudo and setup-user.sh installs it. A package server that
+# is down for a moment is not what this tests: a few tries, and show why.
+for try in 1 2 3; do
+    setup nopasswd > /tmp/out 2>&1
+    if command -v sudo >/dev/null; then break; fi
+    echo "--- sudo was not installed (try $try):"; tail -15 /tmp/out; sleep 20
+done
+
 # Twice each: a re-run must switch the mode and change nothing else.
 for mode in nopasswd password password nopasswd; do
     echo "=== $(. /etc/os-release; echo "$PRETTY_NAME"): sudo $mode ==="
