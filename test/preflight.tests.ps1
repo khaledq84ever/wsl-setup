@@ -30,7 +30,7 @@ Test-Pre 'VT on, no hypervisor yet'          (Args3 Enabled False True)  0 @() @
 Test-Pre 'VT off in firmware'                (Args3 Enabled False False) 3 @("[WARN] $VIRT", 'Intel VT-x', 'AMD-V / SVM Mode', 'nested virtualization', 'You can continue anyway') @('[INFO]', $PEND)
 # Windows reports the firmware flag as off once Hyper-V runs: not a problem.
 Test-Pre 'hypervisor running, flag off'      (Args3 Enabled True False)  0 @() @('[WARN]', '[INFO]')
-Test-Pre 'VMP off, VT on'                    (Args3 Disabled False True) 0 @("[INFO] $VMPOFF", 'may then need a restart') @('[WARN]')
+Test-Pre 'VMP off, VT on'                    (Args3 Disabled False True) 5 @("[INFO] $VMPOFF", 'may then need a restart') @('[WARN]')
 Test-Pre 'VMP off and VT off'                (Args3 Disabled False False) 3 @("[WARN] $VIRT", "[INFO] $VMPOFF") @($PEND)
 Test-Pre 'VMP being turned off'              (Args3 DisablePending True True) 0 @("[INFO] $VMPOFF") @('[WARN]')
 Test-Pre 'VMP waiting for a restart'         (Args3 EnablePending True True) 4 @("[WARN] $PEND", 'Restart Windows first') @($VIRT, '[INFO]')
@@ -45,7 +45,7 @@ try {
     # The other firmware value too: a machine whose real flag is "off" (the CI
     # runners) would give the answer above even if the hook were ignored.
     $env:WSL_SETUP_PREFLIGHT_FW = 'True'
-    Test-Pre 'env hooks, VT on' @() 0 @("[INFO] $VMPOFF") @('[WARN]')
+    Test-Pre 'env hooks, VT on' @() 5 @("[INFO] $VMPOFF") @('[WARN]')
 } finally {
     Remove-Item Env:WSL_SETUP_PREFLIGHT_VMP, Env:WSL_SETUP_PREFLIGHT_HV, Env:WSL_SETUP_PREFLIGHT_FW -ErrorAction SilentlyContinue
 }

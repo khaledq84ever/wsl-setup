@@ -112,7 +112,7 @@ import json, sys
 calls = [json.loads(l) for l in open(sys.argv[1])]
 what = sys.argv[2]
 if what == "installs":
-    print(" ".join(c["argv"][c["argv"].index("-d") + 1] for c in calls if c["argv"][:1] == ["--install"]))
+    print(" ".join(c["argv"][c["argv"].index("-d") + 1] for c in calls if c["argv"][:2] == ["--install", "-d"]))
 elif what == "leak":
     # Credentials may only be forwarded up to and including the setup-user.sh run.
     idx = [i for i, c in enumerate(calls) if c["argv"][-2:-1] == ["bash"] and c["argv"][-1].startswith("/tmp/wsl_setup_user.")]
@@ -491,10 +491,11 @@ done
 
 # Not elevated: RunOnce starts the tool without admin rights. /resume and a
 # plain distro name go along to the elevated copy; anything else does not.
-for kind in plain resume badname auto auto-bad; do
+for kind in plain resume resume-one badname auto auto-bad; do
     case $kind in
         plain)   A="";                 WANT_ARGS="[]" ;;
         resume)  A="/resume Debian";   WANT_ARGS='["/resume", "Debian"]' ;;
+        resume-one) A="/resume Debian /oneclick"; WANT_ARGS='["/resume", "Debian", "/oneclick"]' ;;
         badname) A="/resume no/such";  WANT_ARGS='["/resume"]' ;;
         auto)    A="/auto Debian /user dev /tools no /no-restart-prompt"
                  WANT_ARGS='["/auto", "Debian", "/user", "dev", "/tools", "no", "/no-restart-prompt"]' ;;
@@ -813,18 +814,52 @@ grep -qF 'Continue anyway?' "$OUT" && bad "one-click asked the preflight questio
 [ "$(calls installs)" = "Ubuntu" ] && ok || bad "installed [$(calls installs)] after a warning"
 end_scenario
 
-echo "=== E2E 13-oneclick-restart: pending restart -> short countdown, then install ==="
-WSL_SETUP_PREFLIGHT_VMP=EnablePending WSL_SETUP_PREFLIGHT_HV=True WSL_SETUP_PREFLIGHT_FW=True \
-WSL_SETUP_COUNTDOWN=1 E2E_NOARGS=1 \
+echo "=== E2E 13-oneclick-restart: first WSL install -> features on, restart, nothing typed yet ==="
+WSL_SETUP_PREFLIGHT_VMP=Disabled WSL_SETUP_PREFLIGHT_HV=False WSL_SETUP_PREFLIGHT_FW=True E2E_NOARGS=1 \
+WSL_SETUP_RUNONCE_FILE="$WORK/runonce-one" WSL_SETUP_SHUTDOWN_EXE="$FAKE_SD" E2E_SD_LOG="$WORK/sd-one" \
 run_scenario oneclick-restart '{"installed":[],"online":"utf16"}' "[
-  [\"Install which distro [1]: \", \"\"], [\"Continuing in 1 seconds.\", null],
-  [$USER, \"dev\"], [\"@PASSWORD\", $PWJ],
+  [\"Install which distro [1]: \", \"\"], [$OFFER, \"y\"],
+  [\"Windows restarts in 30 seconds.\", null], [$KEY, \"\"]]"
+if [ "${SKIPPED:-0}" != 1 ]; then
+    has 'Turning on the Windows features WSL needs ...'
+    grep -qF 'New Linux username' "$OUT" && bad "asked for a username before the restart" || ok
+    [ -z "$(calls installs)" ] && ok || bad "installed [$(calls installs)] before the restart"
+    grep -qF '" /resume Ubuntu /oneclick"' "$WORK/runonce-one" 2>/dev/null && ok || bad "RunOnce entry [$(cat "$WORK/runonce-one" 2>/dev/null)]"
+fi
+end_scenario
+
+echo "=== E2E 13-oneclick-pending: restart already due -> offered before the account; n -> classic menu ==="
+WSL_SETUP_PREFLIGHT_VMP=EnablePending WSL_SETUP_PREFLIGHT_HV=True WSL_SETUP_PREFLIGHT_FW=True E2E_NOARGS=1 \
+WSL_SETUP_RUNONCE_FILE="$WORK/runonce-pend" WSL_SETUP_SHUTDOWN_EXE="$FAKE_SD" E2E_SD_LOG="$WORK/sd-pend" \
+run_scenario oneclick-pending '{"installed":[],"online":"utf16"}' "[
+  [\"Install which distro [1]: \", \"\"], [$OFFER, \"n\"], [$KEY, \"\"],
+  [$MENU, \"0\"], [\"Done.\", null], [$KEY, \"\"]]"
+if [ "${SKIPPED:-0}" != 1 ]; then
+    grep -qF 'New Linux username' "$OUT" && bad "asked for a username before the restart" || ok
+    [ ! -e "$WORK/sd-pend" ] && ok || bad "shutdown run although declined"
+fi
+end_scenario
+
+echo "=== E2E 13-oneclick-resume: /resume Ubuntu /oneclick -> one-click to the end, features not tried again ==="
+E2E_ARGS="/resume Ubuntu /oneclick" WSL_SETUP_PREFLIGHT_VMP=Disabled WSL_SETUP_PREFLIGHT_HV=True WSL_SETUP_PREFLIGHT_FW=True \
+run_scenario oneclick-resume '{"installed":[],"online":"utf16"}' "[
+  [\"now? [y/n]: \", \"y\"], [$USER, \"dev\"], [\"@PASSWORD\", $PWJ],
   [\"Press Enter to start, or type n to cancel: \", \"\"],
   [\"Registration complete.\", null], [\"Running setup-dev-tools.sh\", null],
   [\"Setup finished. What next?\", null], [$MENU, \"0\"], [\"Done.\", null], [$KEY, \"\"]]"
-has 'Continuing in 1 seconds.'
-grep -qF 'Restart now and continue automatically?' "$OUT" && bad "one-click asked about restarting" || ok
-[ "$(calls installs)" = "Ubuntu" ] && ok || bad "installed [$(calls installs)] after a pending restart"
+if [ "${SKIPPED:-0}" != 1 ]; then
+    grep -qF 'Turning on the Windows features' "$OUT" && bad "features tried again after the restart" || ok
+    has 'Setup finished and every check passed.'
+    [ "$(calls installs)" = "Ubuntu" ] && ok || bad "installed [$(calls installs)]"
+fi
+end_scenario
+
+echo "=== E2E 13-features-old: old wsl.exe without --no-distribution -> the usual install ==="
+WSL_SETUP_PREFLIGHT_VMP=Disabled WSL_SETUP_PREFLIGHT_HV=False WSL_SETUP_PREFLIGHT_FW=True \
+run_scenario features-old '{"installed":[],"online":"utf16","old_wsl":true}' "[
+  [$MENU, \"1\"], [$MENU, \"6\"], [$USER, \"dev\"], [\"@PASSWORD\", $PWJ], [$SUDOQ, \"\"],
+  [\"Registration complete.\", null], [$KEY, \"\"], [$DEV, \"n\"], [$MENU, \"0\"], [\"Done.\", null], [$KEY, \"\"]]"
+[ "$(calls installs)" = "Ubuntu-24.04" ] && ok || bad "installed [$(calls installs)]"
 end_scenario
 
 echo

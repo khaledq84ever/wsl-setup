@@ -218,7 +218,7 @@ def calls(st):
 
 
 def installs(st):
-    return [c["argv"][c["argv"].index("-d") + 1] for c in calls(st) if c["argv"][:1] == ["--install"]]
+    return [c["argv"][c["argv"].index("-d") + 1] for c in calls(st) if c["argv"][:2] == ["--install", "-d"]]
 
 
 def leak(st):
@@ -633,6 +633,30 @@ def main():
         check("[OK] node answers" in out, "dev tools not checked")
         check("Setup finished and every check passed." in out, "no success line")
         check(leak(st) == "ok", "credential forwarding: " + leak(st))
+        if failed > before: shown.append(st)
+
+        print("=== WIN E2E 13-oneclick-restart: first WSL install -> features on, restart, nothing typed yet ===", flush=True)
+        drop_runonce()
+        st, out = run_scenario("oneclick-restart", {"installed": [], "online": "utf16"}, [
+            [ONE, ""], [OFFER, "y"], ["Windows restarts in 30 seconds.", None], [KEY, ""]], work, bindir, bash, args=(),
+            extra_env=dict(resume_env("one"), WSL_SETUP_PREFLIGHT_VMP="Disabled",
+                           WSL_SETUP_PREFLIGHT_HV="False", WSL_SETUP_PREFLIGHT_FW="True"))
+        before = failed
+        check(USER not in out and installs(st) == [], "asked for an account or installed before the restart")
+        check(["--install", "--no-distribution"] in [c["argv"] for c in calls(st)], "features not turned on")
+        entry = (runonce_value() or ("",))[0]
+        check(entry.endswith('" /resume Ubuntu /oneclick"'), f"RunOnce entry [{entry}]")
+        drop_runonce()
+        if failed > before: shown.append(st)
+
+        print("=== WIN E2E 13-oneclick-resume: /resume Ubuntu /oneclick -> one-click to the end ===", flush=True)
+        st, out = run_scenario("oneclick-resume", {"installed": [], "online": "utf16"}, [
+            ["now? [y/n]: ", "y"], [USER, "dev"], [PWD1, PW], [PWD2, PW],
+            ["Press Enter to start, or type n to cancel: ", ""],
+            ["Setup finished and every check passed.", None], [MENU, "0"], ["Done.", None], [KEY, ""]],
+            work, bindir, bash, args=("/resume", "Ubuntu", "/oneclick"))
+        before = failed
+        check(SUDOQ not in out and installs(st) == ["Ubuntu"], f"not one-click any more, or installed {installs(st)}")
         if failed > before: shown.append(st)
 
         print("=== WIN E2E 13-oneclick-menu: 0 at the one-click prompt -> classic menu, nothing installed ===", flush=True)

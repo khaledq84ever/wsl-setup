@@ -9,6 +9,8 @@ Exit codes, for the .bat:
   3 = a [WARN] was printed - the .bat asks "Continue anyway?"
   4 = like 3, and Virtual Machine Platform waits for a restart: the .bat
       first offers to restart now and continue automatically (resume.ps1)
+  5 = Virtual Machine Platform is off and nothing else is wrong: the .bat turns
+      it on and restarts before it asks for a username and password
   (not 1: PowerShell exits 1 when a script fails, which is no warning)
 
 Rules:
@@ -83,4 +85,5 @@ if ($vmp -eq 'EnablePending') {
 Write-Host ''
 if ($restartDue) { exit 4 }
 if ($warn) { exit 3 }
+if ($vmp -eq 'Disabled') { exit 5 }
 exit 0
