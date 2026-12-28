@@ -219,6 +219,24 @@ jobs:
         working-directory: test/e2e/windows
         run: python run_real_wsl.py
 
+  # setup-user.sh in real images of the distro families the menu offers.
+  distro-images:
+    name: Linux - setup-user.sh in real distro images
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Account and both sudo modes in each image
+        run: |
+          mkdir out
+          for i in debian:stable kalilinux/kali-rolling fedora:latest almalinux:10 oraclelinux:9 archlinux:latest opensuse/tumbleweed opensuse/leap:16.0; do
+            ( docker run --rm -v "$PWD:/repo:ro" "$i" bash /repo/test/distro-image.sh && echo "$i passed" || echo "$i FAILED" ) > "out/${i//\//_}" 2>&1 &
+          done
+          wait
+          cat out/*
+          [ "$(cat out/* | grep -c ' passed$')" = 8 ]
+
   # What most people do: no options, Enter for the recommended distro.
   real-wsl-oneclick:
     name: Windows - real one-click Ubuntu with dev tools (no fakes)
