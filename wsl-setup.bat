@@ -25,7 +25,7 @@ REM    /list                print the live distro list and exit
 REM    /help                print this help and exit
 REM    /menu                skip one-click and show the classic menu
 REM  No options at all means one-click (see :ONECLICKSTART). Values are
-REM  validated before use; anything unrecognized starts the menus.
+REM  validated before use; an unknown option stops with an error.
 set "AUTO_MODE="
 set "AUTO_DISTRO="
 set "AUTO_USER="
@@ -37,29 +37,40 @@ set "HELP_ONLY="
 set "MENU_ONLY="
 set "ONECLICK="
 set "ONECLICK_FINISH="
+set "BADARG="
 :PARSEARGS
 if "%~1"=="" goto ARGSEND
+REM  A word starting with / is the next option, never this one's value.
+set "argVal=%~2"
+set "argHasVal="
+if defined argVal set "argHasVal=1"
+if "%argVal:~0,1%"=="/" set "argHasVal="
 if /i "%~1"=="/list" set "LIST_ONLY=1"
+if /i "%~1"=="/list" goto NEXTARG
 if /i "%~1"=="/help" set "HELP_ONLY=1"
+if /i "%~1"=="/help" goto NEXTARG
+if /i "%~1"=="/?" set "HELP_ONLY=1"
+if /i "%~1"=="/?" goto NEXTARG
 if /i "%~1"=="/menu" set "MENU_ONLY=1"
+if /i "%~1"=="/menu" goto NEXTARG
 if /i "%~1"=="/no-restart-prompt" set "AUTO_NORESTART=1"
-if /i "%~1"=="/auto" (
-    set "AUTO_MODE=1"
-    set "AUTO_DISTRO=%~2"
-    shift
-)
-if /i "%~1"=="/user" (
-    set "AUTO_USER=%~2"
-    shift
-)
-if /i "%~1"=="/tools" (
-    set "AUTO_TOOLS=%~2"
-    shift
-)
-if /i "%~1"=="/sudo" (
-    set "AUTO_SUDO=%~2"
-    shift
-)
+if /i "%~1"=="/no-restart-prompt" goto NEXTARG
+if /i "%~1"=="/resume" goto TAKEVAL
+if /i "%~1"=="/auto" set "AUTO_MODE=1"
+if /i "%~1"=="/auto" if defined argHasVal set "AUTO_DISTRO=%~2"
+if /i "%~1"=="/auto" goto TAKEVAL
+if /i "%~1"=="/user" if defined argHasVal set "AUTO_USER=%~2"
+if /i "%~1"=="/user" goto TAKEVAL
+REM  No value here is an error, not the default: it is refused further down.
+if /i "%~1"=="/tools" set "AUTO_TOOLS=%~2"
+if /i "%~1"=="/tools" goto TAKEVAL
+if /i "%~1"=="/sudo" set "AUTO_SUDO=%~2"
+if /i "%~1"=="/sudo" goto TAKEVAL
+set "BADARG=%~1"
+goto ARGSEND
+:TAKEVAL
+if defined argHasVal shift
+:NEXTARG
 shift
 goto PARSEARGS
 :ARGSEND
@@ -97,6 +108,14 @@ set "CLR_GREEN=%ESC%[92m"
 set "CLR_YELLOW=%ESC%[93m"
 set "CLR_RED=%ESC%[91m"
 set "CLR_BOLD=%ESC%[1m"
+
+REM  A typo must not quietly do something else: "/tool no" would otherwise
+REM  install the tools.
+if defined BADARG (
+    echo %CLR_RED%[ERROR]%CLR_RESET% "!BADARG!" is not an option of this tool. Nothing was changed.
+    echo         Run  wsl-setup.bat /help  to see the options.
+    exit /b 1
+)
 
 REM --- Read-only options: no Administrator rights needed -----------------
 if defined HELP_ONLY (
@@ -174,7 +193,8 @@ if not "%errorlevel%"=="0" (
         echo         Re-run it and click "Yes" on the UAC prompt, or right-click
         echo         wsl-setup.bat and choose "Run as administrator".
         echo.
-        pause
+        if not defined AUTO_MODE pause
+        exit /b 1
     )
     exit /b
 )
@@ -201,8 +221,8 @@ if !winBuild! LSS 19041 (
     echo   Update Windows first, then run this tool again. See:
     echo   https://learn.microsoft.com/windows/wsl/install-manual
     echo.
-    pause
-    exit /b
+    if not defined AUTO_MODE pause
+    exit /b 1
 )
 
 REM --- The helper files must sit next to this script. Check them all up
@@ -216,7 +236,7 @@ if defined missing (
     echo %CLR_RED%[ERROR]%CLR_RESET% These files are missing next to wsl-setup.bat:!missing!
     echo         Download the whole repo - not just the .bat - and run it again.
     echo.
-    pause
+    if not defined AUTO_MODE pause
     exit /b 1
 )
 
@@ -838,7 +858,7 @@ exit /b
 
 :READY
 echo Creating user "!wslUser!" automatically ...
-echo Granting passwordless sudo so system commands run without a prompt ...
+if not "!SUDO_MODE!"=="password" echo Granting passwordless sudo so system commands run without a prompt ...
 
 REM  cmd.exe treats a literal |, ||, &&, or > as ITS OWN operator even
 REM  inside double quotes - a single-line `bash -c "... | chpasswd ..."`
@@ -966,6 +986,7 @@ REM  tools and self-check) under a separate flag, and drop one-click mode so
 REM  any later menu or retry is an ordinary classic run.
 if defined ONECLICK (
     set "ONECLICK_FINISH=1"
+    set "TOOLSFAILED="
     set "ONECLICK="
 )
 
@@ -1000,6 +1021,7 @@ if defined ONECLICK_FINISH (
         echo %CLR_YELLOW%[WARN]%CLR_RESET% setup-dev-tools.sh is missing next to wsl-setup.bat -
         echo        dev tools were skipped. Download the whole repo to install them.
         set "SELFCHECK_TOOLS=no"
+        set "TOOLSFAILED=1"
         goto ONECLICKSELFCHECK
     )
     echo.
@@ -1053,6 +1075,9 @@ if not "!devResult!"=="0" (
     echo        anytime inside WSL with: bash setup-dev-tools.sh
     REM  Do not let the self-check then report the same problem as a failure.
     if defined ONECLICK_FINISH set "SELFCHECK_TOOLS=no"
+    REM  But the run did not go through cleanly either.
+    set "TOOLSFAILED=1"
+    set "AUTOWARN=1"
 ) else (
     echo %CLR_GREEN%[OK]%CLR_RESET% Dev-tools setup finished.
 )
@@ -1074,6 +1099,7 @@ if defined AUTO_MODE (
 )
 if defined ONECLICK_FINISH (
     set "SELFCHECK_TOOLS=no"
+    set "TOOLSFAILED=1"
     goto ONECLICKSELFCHECK
 )
 pause
@@ -1309,7 +1335,11 @@ REM --- Self-check, shared by /auto and one-click ------------------------
 REM  selfcheck.ps1 prints KIND^|message lines. The one-click run uses the same
 REM  helper as /auto (and the same account name), so the two cannot drift.
 :ONECLICKSELFCHECK
+REM  The one-click run ends here: another distro is set up the classic way,
+REM  with its own question about the dev tools.
+set "ONECLICK_FINISH="
 call :SHOWSELFCHECK
+if defined TOOLSFAILED set "checkWarned=1"
 echo.
 if defined checkFailed (
     echo %CLR_YELLOW%[WARN]%CLR_RESET% The self-check found problems - see [FAIL] above.

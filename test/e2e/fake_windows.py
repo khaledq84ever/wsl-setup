@@ -362,6 +362,9 @@ def fake_wsl(argv, env):
         got = open(m(cmd[1]), "rb").read()
         with open(os.path.join(STATE, "devtools.json"), "w") as f:
             json.dump({"user": user, "same": got == want}, f)
+        with Locked() as s:
+            if s.get("devtools_fail"):
+                return err("E: Unable to fetch some archives\n", 100)
         return out("fake dev tools ran\n")
     if cmd[:1] == ["bash"] and len(cmd) == 2:
         if ON_WINDOWS:  # Git Bash; it converts this Windows-style PATH itself

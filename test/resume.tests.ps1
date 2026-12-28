@@ -57,6 +57,14 @@ Write-Host '=== RESUME: an old entry is replaced, not added to ==='
 $r = Run-Res Restart 'C:\a\wsl-setup.bat' 'Debian'
 if ($r.Code -eq 0 -and (Entry) -ceq (Want-Cmd 'C:\a\wsl-setup.bat' 'Debian')) { Ok } else { Bad "old entry not replaced: [$(Entry)]" }
 
+Write-Host '=== RESUME: another Windows account ==='
+foreach ($c in @(@('PC\admin', 'PC\kid', $true), @('PC\Kid', 'PC\kid', $false))) {
+    $env:WSL_SETUP_THIS_USER = $c[0]; $env:WSL_SETUP_SIGNED_IN_USER = $c[1]
+    try { $r = Run-Res Restart 'C:\a\wsl-setup.bat' 'Debian' } finally { Remove-Item Env:WSL_SETUP_THIS_USER, Env:WSL_SETUP_SIGNED_IN_USER }
+    $said = ($r.Out + $r.Err).Contains("only when $($c[0]) signs in")
+    if ($r.Code -eq 0 -and $said -eq $c[2]) { Ok } else { Bad "accounts $($c[0]) / $($c[1]): exit $($r.Code), warned $said" }
+}
+
 Write-Host '=== RESUME: refused, nothing changed, no restart ==='
 $long = 'C:\' + ('d' * 200) + '\wsl-setup.bat'
 foreach ($case in @(
