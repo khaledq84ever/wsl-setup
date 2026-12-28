@@ -191,6 +191,6 @@ What is still not covered: a first-ever WSL install on a PC where WSL isn't enab
 
 ## Notes
 
-- The created Linux user has **passwordless sudo** — convenient for a personal dev machine, but means any process running as that user can act as root without a password. Don't use this on a shared or security-sensitive machine.
+- By default the Linux user has **passwordless sudo** — convenient for a personal dev machine, but any process running as that user can act as root. The classic menu asks which you want; `/auto` takes `/sudo password` (with `/tools no`, since an unattended install cannot type a password). Pick the password on a shared or security-sensitive machine. Running the setup again switches the mode. One-click uses the default.
 - The folder the files sit in may have spaces, brackets, `&` and `!` in its path.
 - Re-running the script against a distro that's already installed is safe — user creation is idempotent (`id -u ... || useradd ...`).

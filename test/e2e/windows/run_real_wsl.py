@@ -94,7 +94,7 @@ def run_bat(distro, round_name, dev_tools=False):
     con = Console(["cmd.exe", "/c", os.path.join(REPO, "wsl-setup.bat"), "/menu"], REPO, dict(os.environ))
     dev = ([[DEV, "y"], ["Dev-tools setup finished.", None], [KEY, ""]] if dev_tools else [[DEV, "n"]])
     err = con.drive([
-        [MENU, "1"], [MENU, num], [UPROMPT, USER], [PWD1, PW], [PWD2, PW],
+        [MENU, "1"], [MENU, num], [UPROMPT, USER], [PWD1, PW], [PWD2, PW], ["sudo mode [1]: ", ""],
         ["Registration complete.", None], [KEY, ""]] + dev + [
         # Post-install menu, 1 = Start WSL now: a real shell as the new user;
         # after `exit` the menu is back and 0 leaves.
@@ -184,6 +184,24 @@ def check_auto(distro):
     return out
 
 
+def check_sudo_password(distro):
+    """/sudo password: real sudo refuses without the password, accepts it, and
+    a re-run switches back."""
+    print("=== REAL WSL sudo: /auto ... /sudo password, then back ===", flush=True)
+    for extra, want in ((("/sudo", "password"), "[OK] sudo asks for the password, as chosen"),
+                        ((), f"[OK] passwordless sudo works for {USER}")):
+        con = Console(["cmd.exe", "/c", os.path.join(REPO, "wsl-setup.bat"), "/auto", distro, "/user", USER,
+                       "/tools", "no", *extra], REPO,
+                      dict(os.environ, WSL_SETUP_PASS_B64=base64.b64encode(PW.encode()).decode()))
+        err = con.drive([["Verifying the setup", None, 300]])
+        out = con.text()
+        check(err is None and want in out and "[FAIL]" not in out, f"{extra}: {err} {out[-1500:]}")
+        rc, o = wsl(distro, USER, "sudo", "-n", "id", "-u")
+        check((rc != 0) if extra else (rc == 0 and o == "0"), f"sudo -n after {extra}: rc={rc} {o!r}")
+        rc, o = wsl(distro, USER, "sh", "-c", 'printf "%s\\n" "$P" | sudo -S -k id -u', env={"P": PW, "WSLENV": "P"})
+        check(rc == 0 and o.endswith("0"), f"sudo with the password after {extra}: rc={rc} {o!r}")
+
+
 def check_launcher():
     """The shipped start.bat opens the default distro as the new user.
     (The runner is already admin, so its UAC branch is not exercised here.)"""
@@ -241,6 +259,7 @@ def main():
         if broke:
             shown.append((rnd, out))
     check_auto(distro)
+    check_sudo_password(distro)
     check_launcher()
     check_diag(distro)
     for rnd, out in shown:

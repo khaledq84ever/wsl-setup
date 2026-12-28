@@ -9,7 +9,7 @@ Checks, in order:
   PASS  the distro answers as root
   PASS  the Linux account exists
   PASS  plain "wsl" logs in as that account (the default user)
-  WARN  passwordless sudo works (a later safer-sudo mode may not grant it)
+  WARN  sudo asks for a password or not, as chosen (-Sudo)
   WARN  systemd is running (Docker's service needs it)
   FAIL  each requested dev tool starts: node, docker, gh
   WARN  the Docker daemon answers and can run hello-world (network/systemd)
@@ -23,6 +23,7 @@ param(
     [Parameter(Mandatory)] [string]$Distro,
     [Parameter(Mandatory)] [string]$User,
     [ValidateSet('yes', 'no')] [string]$Tools = 'yes',
+    [ValidateSet('nopasswd', 'password')] [string]$Sudo = 'nopasswd',
     [string]$WslExe = 'wsl.exe',
     [double]$RetrySec = 2
 )
@@ -76,7 +77,11 @@ else {
 }
 
 $r = Run @('-d', $Distro, '-u', $User, '--', 'sudo', '-n', 'true')
-if ($r.Code -eq 0) { Show 'PASS' "passwordless sudo works for $User" }
+if ($Sudo -eq 'password') {
+    if ($r.Code -ne 0) { Show 'PASS' 'sudo asks for the password, as chosen' }
+    else { Show 'WARN' 'sudo does not ask for the password, although that was chosen' }
+}
+elseif ($r.Code -eq 0) { Show 'PASS' "passwordless sudo works for $User" }
 else { Show 'WARN' "sudo asks for a password (safe, just less convenient)" }
 
 # --wait: the distro has just started, so give systemd time to finish.

@@ -255,6 +255,7 @@ def main():
     PW = 'P@ss!w^rd %x% "q"'
     MENU, USER, KEY = "Choose an option: ", "New Linux username: ", "Press any key"
     PWD1, PWD2 = "New Linux password", "Confirm password"
+    SUDOQ = "sudo mode [1]: "
     DEV = "[y/n]: "
     GO = "Continue anyway? [y/n]: "
     OFFER = "Restart now and continue automatically? [y/n]: "
@@ -293,7 +294,7 @@ def main():
         st, out = run_scenario("happy", {"installed": [], "online": "utf16"}, [
             [MENU, "7"], [KEY, ""], [MENU, "1"], [MENU, "99"], [KEY, ""], [MENU, "1&echo INJECTED"], [KEY, ""], [MENU, "6"],
             [USER, "Dev"], [USER, "dev"],
-            [PWD1, "abc"], [PWD2, "abd"], [PWD1, PW], [PWD2, PW],
+            [PWD1, "abc"], [PWD2, "abd"], [PWD1, PW], [PWD2, PW], [SUDOQ, ""],
             ["Registration complete.", None], [KEY, ""], [DEV, "y"],
             ["Dev-tools setup finished.", None], [KEY, ""], [MENU, "0"], ["Done.", None], [KEY, ""]],
             work, bindir, bash)
@@ -340,7 +341,7 @@ def main():
 
         print("=== WIN E2E 2: re-run, Debian already registered (real registry lookup) ===", flush=True)
         st, out = run_scenario("rerun", {"installed": ["Debian"], "online": "utf16"}, [
-            [MENU, "1"], [MENU, "2"], [USER, "dev"], [PWD1, PW], [PWD2, PW],
+            [MENU, "1"], [MENU, "2"], [USER, "dev"], [PWD1, PW], [PWD2, PW], [SUDOQ, ""],
             ["Registration complete.", None], [KEY, ""], [DEV, "n"],
             # Post-install menu: bad input, then 1 = Start WSL now, back to the menu, 0 = Exit.
             [MENU, "y"], [MENU, "1"], ["fake shell as dev", None], [MENU, "0"], ["Done.", None], [KEY, ""]],
@@ -377,7 +378,7 @@ def main():
 
         print("=== WIN E2E 2c: virtualization + VMP off -> warned, y -> installs as usual ===", flush=True)
         st, out = run_scenario("preflight-go", {"installed": [], "online": "utf16"}, [
-            [MENU, "1"], [MENU, "6"], [GO, "y"], [USER, "dev"], [PWD1, PW], [PWD2, PW]] + finish,
+            [MENU, "1"], [MENU, "6"], [GO, "y"], [USER, "dev"], [PWD1, PW], [PWD2, PW], [SUDOQ, ""]] + finish,
             work, bindir, bash, extra_env=BAD_VIRT)
         before = failed
         check("[WARN] Virtualization is turned off" in out and "[INFO] Virtual Machine Platform is not turned on yet." in out,
@@ -390,7 +391,7 @@ def main():
         print("=== WIN E2E 3: online list unavailable -> fallback menu, 1 -> Ubuntu ===", flush=True)
         st, out = run_scenario("offline", {"installed": [], "online": "fail", "no_store_wsl": True}, [
             [MENU, "1"], ["Could not read the live distro list", None], [KEY, ""],
-            [MENU, "1"], [USER, "dev"], [PWD1, PW], [PWD2, PW]] + finish, work, bindir, bash)
+            [MENU, "1"], [USER, "dev"], [PWD1, PW], [PWD2, PW], [SUDOQ, ""]] + finish, work, bindir, bash)
         before = failed
         check("WININET_E_NAME_NOT_RESOLVED" in out, "wsl.exe error not shown")
         # No --version answer: real Windows then asks for the WSL feature,
@@ -404,9 +405,9 @@ def main():
 
         print("=== WIN E2E 4: install another; list fetched once ===", flush=True)
         st, out = run_scenario("another", {"installed": [], "online": "utf8"}, [
-            [MENU, "1"], [MENU, "4"], [USER, "dev"], [PWD1, PW], [PWD2, PW],
+            [MENU, "1"], [MENU, "4"], [USER, "dev"], [PWD1, PW], [PWD2, PW], [SUDOQ, ""],
             ["Registration complete.", None], [KEY, ""], [DEV, "n"], [MENU, "2"],
-            [MENU, "2"], [USER, "ops"], [PWD1, PW], [PWD2, PW]] + finish, work, bindir, bash)
+            [MENU, "2"], [USER, "ops"], [PWD1, PW], [PWD2, PW], [SUDOQ, ""]] + finish, work, bindir, bash)
         before = failed
         check(installs(st) == ["Ubuntu", "Debian"], f"installed {installs(st)}")
         n = sum(1 for c in calls(st) if c["argv"][:2] == ["--list", "--online"])
@@ -417,7 +418,7 @@ def main():
 
         print("=== WIN E2E 5: script cannot be copied into the distro -> clean stop ===", flush=True)
         st, out = run_scenario("copyfail", {"installed": ["Debian"], "online": "utf16", "mktemp_fail": True}, [
-            [MENU, "1"], [MENU, "2"], [USER, "dev"], [PWD1, PW], [PWD2, PW],
+            [MENU, "1"], [MENU, "2"], [USER, "dev"], [PWD1, PW], [PWD2, PW], [SUDOQ, ""],
             ["Could not copy setup-user.sh", None], [KEY, ""], [MENU, "0"], ["Done.", None], [KEY, ""]],
             work, bindir, bash)
         before = failed
@@ -434,7 +435,7 @@ def main():
         for step, rule in (("cp", "cp:wsl_setup_user"), ("sed", "sed:wsl_setup_user")):
             print(f"=== WIN E2E 5-{step}: wsl.exe exits -1 at the {step} of setup-user.sh -> clean stop ===", flush=True)
             st, out = run_scenario(f"copyfail-{step}", {"installed": ["Debian"], "online": "utf16", "wsl_fail": [rule]}, [
-                [MENU, "1"], [MENU, "2"], [USER, "dev"], [PWD1, PW], [PWD2, PW],
+                [MENU, "1"], [MENU, "2"], [USER, "dev"], [PWD1, PW], [PWD2, PW], [SUDOQ, ""],
                 ["Could not copy setup-user.sh", None], [KEY, ""], [MENU, "0"], ["Done.", None], [KEY, ""]],
                 work, bindir, bash)
             before = failed
@@ -451,7 +452,7 @@ def main():
         for step, rule in (("cp", "cp:wsl_setup_devtools"), ("sed", "sed:wsl_setup_devtools")):
             print(f"=== WIN E2E 5-dev-{step}: wsl.exe exits -1 at the {step} of setup-dev-tools.sh -> warned, not run ===", flush=True)
             st, out = run_scenario(f"devcopyfail-{step}", {"installed": ["Debian"], "online": "utf16", "wsl_fail": [rule]}, [
-                [MENU, "1"], [MENU, "2"], [USER, "dev"], [PWD1, PW], [PWD2, PW],
+                [MENU, "1"], [MENU, "2"], [USER, "dev"], [PWD1, PW], [PWD2, PW], [SUDOQ, ""],
                 ["Registration complete.", None], [KEY, ""], [DEV, "y"],
                 ["Could not copy setup-dev-tools.sh", None], [KEY, ""], [MENU, "0"], ["Done.", None], [KEY, ""]],
                 work, bindir, bash)
@@ -465,7 +466,7 @@ def main():
 
         print("=== WIN E2E 5-install: wsl --install fails (-1) -> error shown, WSL status re-checked ===", flush=True)
         st, out = run_scenario("installfail", {"installed": [], "online": "utf16", "install_fail": True}, [
-            [MENU, "1"], [MENU, "6"], [USER, "dev"], [PWD1, PW], [PWD2, PW],
+            [MENU, "1"], [MENU, "6"], [USER, "dev"], [PWD1, PW], [PWD2, PW], [SUDOQ, ""],
             ["wsl.exe --install failed", None], [KEY, ""], [MENU, "0"], ["Done.", None], [KEY, ""]],
             work, bindir, bash)
         before = failed
@@ -493,7 +494,7 @@ def main():
                 winreg.CloseKey(winreg.CreateKey(winreg.HKEY_CURRENT_USER, fake_key))
             try:
                 st, out = run_scenario(f"wait-{name}", {"installed": [], "online": "utf16", "never_ready": True}, [
-                    [MENU, "1"], [MENU, "6"], [USER, "dev"], [PWD1, PW], [PWD2, PW],
+                    [MENU, "1"], [MENU, "6"], [USER, "dev"], [PWD1, PW], [PWD2, PW], [SUDOQ, ""],
                     [want, None]] + ([[OFFER, "n"]] if pending else []) + [[KEY, ""], [MENU, "0"], ["Done.", None], [KEY, ""]],
                     work, bindir, bash, extra_env=dict(waits, **resume_env(name)))
             finally:
@@ -527,7 +528,7 @@ def main():
         winreg.CloseKey(winreg.CreateKey(winreg.HKEY_CURRENT_USER, fake_key))
         try:
             st, out = run_scenario("restart-y", {"installed": [], "online": "utf16", "never_ready": True}, [
-                [MENU, "1"], [MENU, "6"], [USER, "dev"], [PWD1, PW], [PWD2, PW],
+                [MENU, "1"], [MENU, "6"], [USER, "dev"], [PWD1, PW], [PWD2, PW], [SUDOQ, ""],
                 ["Windows needs a restart", None], [OFFER, "y"], ["Windows restarts in 30 seconds.", None], [KEY, ""]],
                 work, bindir, bash, extra_env=dict(waits, **resume_env("y")))
         finally:
@@ -583,7 +584,7 @@ def main():
 
         print("=== WIN E2E 5-resume: /resume Ubuntu-24.04 (registered) -> y -> account set up ===", flush=True)
         st, out = run_scenario("resume", {"installed": ["Ubuntu-24.04"], "online": "utf16"}, [
-            ["Continue setting up Ubuntu-24.04 now? [y/n]: ", "y"], [USER, "dev"], [PWD1, PW], [PWD2, PW]] + finish,
+            ["Continue setting up Ubuntu-24.04 now? [y/n]: ", "y"], [USER, "dev"], [PWD1, PW], [PWD2, PW], [SUDOQ, ""]] + finish,
             work, bindir, bash, args=("/resume", "Ubuntu-24.04"), extra_env=resume_env("res"))
         before = failed
         check("Continuing the setup after the restart." in out, "resume banner missing")
@@ -712,7 +713,7 @@ def main():
         # wsl.exe's own error - the case the report is for.
         print("=== WIN E2E 5-diag: install fails, then menu 3 saves a diagnostics report ===", flush=True)
         st, out = run_scenario("diag", {"installed": ["Debian"], "online": "utf16", "install_fail": True, "default": "Gone"}, [
-            [MENU, "1"], [MENU, "6"], [USER, "dev"], [PWD1, PW], [PWD2, PW],
+            [MENU, "1"], [MENU, "6"], [USER, "dev"], [PWD1, PW], [PWD2, PW], [SUDOQ, ""],
             ["wsl.exe --install failed", None], [KEY, ""],
             [MENU, "3"], ["Report saved: ", None], [KEY, ""], [MENU, "0"], ["Done.", None], [KEY, ""]],
             work, bindir, bash, extra_env={"WSL_SETUP_DIAG_NO_OPEN": "1"})

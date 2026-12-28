@@ -155,6 +155,7 @@ Test-Elev '1' 'no such'       '/resume'
 Test-Elev ''  ''              '/menu'                   '1'
 Test-Elev '1' 'Debian'        '/resume,Debian,/menu'    '1'
 # /auto must survive it too, with every option: RunOnce starts it un-elevated.
+$env:AUTO_SUDO = 'nopasswd'
 function Test-ElevAuto([string]$distro, [string]$user, [string]$tools, [string]$noRestart, [string]$wantArgs) {
     $env:AUTO_MODE = '1'; $env:AUTO_DISTRO = $distro; $env:AUTO_USER = $user
     $env:AUTO_TOOLS = $tools; $env:AUTO_NORESTART = $noRestart
@@ -166,6 +167,11 @@ Test-ElevAuto 'Debian' 'dev' 'no'  '1' '/auto,Debian,/user,dev,/tools,no,/no-res
 Test-ElevAuto 'a&calc' 'dev' 'yes' ''  '/auto,/user,dev,/tools,yes'
 Test-ElevAuto 'Debian' 'a&b' 'yes' ''  '/auto,Debian,/tools,yes'
 Test-ElevAuto 'Debian' 'dev' 'a&b' ''  '/auto,Debian,/user,dev,/tools,invalid'
+$env:AUTO_SUDO = 'password'
+Test-ElevAuto 'Debian' 'dev' 'no'  ''  '/auto,Debian,/user,dev,/tools,no,/sudo,password'
+$env:AUTO_SUDO = 'a&b'
+Test-ElevAuto 'Debian' 'dev' 'no'  ''  '/auto,Debian,/user,dev,/tools,no,/sudo,invalid'
+Remove-Item Env:AUTO_SUDO
 Remove-Item Env:WSL_SETUP_SELF, Env:WSL_SETUP_RESUME_ASKED, Env:WSL_SETUP_RESUME_DISTRO, Env:WSL_SETUP_MENU -ErrorAction SilentlyContinue
 
 Write-Host "PS RESULTS: $script:pass passed, $script:fail failed"

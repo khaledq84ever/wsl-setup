@@ -140,7 +140,7 @@ PW='P@ss!w^rd %x% "q"'
 # JSON-quote the password once for the step lists.
 PWJ=$(python3 -c 'import json,sys; print(json.dumps(sys.argv[1]+"\n"+sys.argv[1]))' "$PW")
 PW_B64=$(printf '%s' "$PW" | base64 -w0)
-MENU='"Choose an option: "'; USER='"New Linux username: "'; KEY='"Press any key"'
+MENU='"Choose an option: "'; USER='"New Linux username: "'; KEY='"Press any key"'; SUDOQ='"sudo mode [1]: "'
 DEV='"[y/n]: "'
 OFFER='"Restart now and continue automatically? [y/n]: "'
 # resume.ps1's stand-ins: a file for the RunOnce entry, and a shutdown.exe
@@ -164,7 +164,7 @@ run_scenario happy '{"installed":[],"online":"utf16"}' "[
   [$MENU, \"1&echo INJECTED\"], [$KEY, \"\"],
   [$MENU, \"6\"],
   [$USER, \"Dev\"], [$USER, \"dev\"],
-  [\"@PASSWORD\", \"abc\nabd\"], [\"@PASSWORD\", $PWJ],
+  [\"@PASSWORD\", \"abc\nabd\"], [\"@PASSWORD\", $PWJ], [$SUDOQ, \"\"],
   [\"Registration complete.\", null], [$KEY, \"\"], [$DEV, \"y\"],
   [\"Dev-tools setup finished.\", null], [$KEY, \"\"], [$MENU, \"0\"], [\"Done.\", null], [$KEY, \"\"]]"
 has '"99" is not a valid option.'
@@ -202,7 +202,7 @@ end_scenario
 
 echo "=== E2E 2: re-run on an already-installed distro (menu 2 -> Debian) ==="
 run_scenario rerun '{"installed":["Debian"],"online":"utf16"}' "[
-  [$MENU, \"1\"], [$MENU, \"2\"], [$USER, \"dev\"], [\"@PASSWORD\", $PWJ],
+  [$MENU, \"1\"], [$MENU, \"2\"], [$USER, \"dev\"], [\"@PASSWORD\", $PWJ], [$SUDOQ, \"\"],
   [\"Registration complete.\", null], [$KEY, \"\"], [$DEV, \"n\"], [$MENU, \"y\"], [$MENU, \"0\"], [\"Done.\", null], [$KEY, \"\"]]"
 has 'Setup finished. What next?'
 has '"y" is not a valid option.'
@@ -216,7 +216,7 @@ end_scenario
 echo "=== E2E 3: online list unavailable -> fallback menu, 1 -> Ubuntu ==="
 run_scenario offline '{"installed":[],"online":"fail","no_store_wsl":true}' "[
   [$MENU, \"1\"], [\"Could not read the live distro list\", null], [$KEY, \"\"],
-  [$MENU, \"1\"], [$USER, \"dev\"], [\"@PASSWORD\", $PWJ],
+  [$MENU, \"1\"], [$USER, \"dev\"], [\"@PASSWORD\", $PWJ], [$SUDOQ, \"\"],
   [\"Registration complete.\", null], [$KEY, \"\"], [$DEV, \"n\"], [$MENU, \"0\"], [\"Done.\", null], [$KEY, \"\"]]"
 has 'WININET_E_NAME_NOT_RESOLVED'
 # No Store WSL answering --version, and Linux pwsh cannot ask Windows about
@@ -232,9 +232,9 @@ end_scenario
 
 echo "=== E2E 4: install another - second distro, list fetched only once ==="
 run_scenario another '{"installed":[],"online":"utf8"}' "[
-  [$MENU, \"1\"], [$MENU, \"4\"], [$USER, \"dev\"], [\"@PASSWORD\", $PWJ],
+  [$MENU, \"1\"], [$MENU, \"4\"], [$USER, \"dev\"], [\"@PASSWORD\", $PWJ], [$SUDOQ, \"\"],
   [\"Registration complete.\", null], [$KEY, \"\"], [$DEV, \"n\"], [$MENU, \"2\"],
-  [$MENU, \"2\"], [$USER, \"ops\"], [\"@PASSWORD\", $PWJ],
+  [$MENU, \"2\"], [$USER, \"ops\"], [\"@PASSWORD\", $PWJ], [$SUDOQ, \"\"],
   [\"Registration complete.\", null], [$KEY, \"\"], [$DEV, \"n\"], [$MENU, \"0\"], [\"Done.\", null], [$KEY, \"\"]]"
 [ "$(calls installs)" = "Ubuntu Debian" ] && ok || bad "installed [$(calls installs)], want 'Ubuntu Debian'"
 n=$(grep -c '"--list", "--online"' "$ST/calls.jsonl" || true)
@@ -246,7 +246,7 @@ end_scenario
 
 echo "=== E2E 5: script cannot be copied into the distro -> clean stop, nothing run ==="
 run_scenario copyfail '{"installed":["Debian"],"online":"utf16","mktemp_fail":true}' "[
-  [$MENU, \"1\"], [$MENU, \"2\"], [$USER, \"dev\"], [\"@PASSWORD\", $PWJ],
+  [$MENU, \"1\"], [$MENU, \"2\"], [$USER, \"dev\"], [\"@PASSWORD\", $PWJ], [$SUDOQ, \"\"],
   [\"Could not copy setup-user.sh\", null], [$KEY, \"\"], [$MENU, \"0\"], [\"Done.\", null], [$KEY, \"\"]]"
 has 'Could not copy setup-user.sh into Debian GNU/Linux - no account'
 [ ! -e "$ST/root-Debian/chpasswd.log" ] && ok || bad "an account was touched although the copy failed"
@@ -272,7 +272,7 @@ for kind in reboot notready; do
     WSL_SETUP_WAIT_TIMEOUT=3 WSL_SETUP_WAIT_INTERVAL=1 WSL_SETUP_REBOOT_KEYS="$KEYFILE" \
     WSL_SETUP_RUNONCE_FILE="$WORK/runonce-$kind" WSL_SETUP_SHUTDOWN_EXE="$FAKE_SD" E2E_SD_LOG="$WORK/sd-$kind" \
     run_scenario "wait-$kind" '{"installed":[],"online":"utf16","never_ready":true}' "[
-      [$MENU, \"1\"], [$MENU, \"6\"], [$USER, \"dev\"], [\"@PASSWORD\", $PWJ],
+      [$MENU, \"1\"], [$MENU, \"6\"], [$USER, \"dev\"], [\"@PASSWORD\", $PWJ], [$SUDOQ, \"\"],
       [\"$WANT\", null], $THEN [$KEY, \"\"], [$MENU, \"0\"], [\"Done.\", null], [$KEY, \"\"]]"
     has "$WANT"
     if [ "$kind" = reboot ]; then
@@ -296,7 +296,7 @@ done
 echo "=== E2E 7-diag: install fails, then menu 3 saves a diagnostics report ==="
 WSL_SETUP_DIAG_NO_OPEN=1 \
 run_scenario "diag" '{"installed":[],"online":"utf16","install_fail":true,"default":"Gone"}' "[
-  [$MENU, \"1\"], [$MENU, \"6\"], [$USER, \"dev\"], [\"@PASSWORD\", $PWJ],
+  [$MENU, \"1\"], [$MENU, \"6\"], [$USER, \"dev\"], [\"@PASSWORD\", $PWJ], [$SUDOQ, \"\"],
   [\"wsl.exe --install failed\", null], [$KEY, \"\"],
   [$MENU, \"3\"], [\"Report saved: \", null], [$KEY, \"\"], [$MENU, \"0\"], [\"Done.\", null], [$KEY, \"\"]]"
 if [ "${SKIPPED:-0}" != 1 ]; then
@@ -340,7 +340,7 @@ echo "=== E2E 9-restart: restart pending -> y -> RunOnce entry + restart, nothin
 WSL_SETUP_WAIT_TIMEOUT=3 WSL_SETUP_WAIT_INTERVAL=1 WSL_SETUP_REBOOT_KEYS="$WORK/reboot-pending-reboot" \
 WSL_SETUP_RUNONCE_FILE="$WORK/runonce-y" WSL_SETUP_SHUTDOWN_EXE="$FAKE_SD" E2E_SD_LOG="$WORK/sd-y" \
 run_scenario "restart-y" '{"installed":[],"online":"utf16","never_ready":true}' "[
-  [$MENU, \"1\"], [$MENU, \"6\"], [$USER, \"dev\"], [\"@PASSWORD\", $PWJ],
+  [$MENU, \"1\"], [$MENU, \"6\"], [$USER, \"dev\"], [\"@PASSWORD\", $PWJ], [$SUDOQ, \"\"],
   [\"Windows needs a restart\", null], [$OFFER, \"x\"], [$OFFER, \"y\"],
   [\"Windows restarts in 30 seconds.\", null], [$KEY, \"\"]]"
 if [ "${SKIPPED:-0}" != 1 ]; then
@@ -362,7 +362,7 @@ echo "=== E2E 9-restart-fail: Windows refuses the restart -> entry removed, menu
 WSL_SETUP_WAIT_TIMEOUT=3 WSL_SETUP_WAIT_INTERVAL=1 WSL_SETUP_REBOOT_KEYS="$WORK/reboot-pending-reboot" \
 WSL_SETUP_RUNONCE_FILE="$WORK/runonce-fail" WSL_SETUP_SHUTDOWN_EXE="$FAKE_SD" E2E_SD_LOG="$WORK/sd-fail" E2E_SD_RC=1 \
 run_scenario "restart-fail" '{"installed":[],"online":"utf16","never_ready":true}' "[
-  [$MENU, \"1\"], [$MENU, \"6\"], [$USER, \"dev\"], [\"@PASSWORD\", $PWJ],
+  [$MENU, \"1\"], [$MENU, \"6\"], [$USER, \"dev\"], [\"@PASSWORD\", $PWJ], [$SUDOQ, \"\"],
   [$OFFER, \"y\"], [\"Windows did not accept the restart\", null], [$KEY, \"\"],
   [$MENU, \"0\"], [\"Done.\", null], [$KEY, \"\"]]"
 if [ "${SKIPPED:-0}" != 1 ]; then
@@ -393,7 +393,7 @@ printf 'stale entry' > "$WORK/runonce-res"
 E2E_ARGS="/resume Debian" WSL_SETUP_RUNONCE_FILE="$WORK/runonce-res" \
 run_scenario "resume" '{"installed":["Debian"],"online":"utf16"}' "[
   [\"Continue setting up Debian now? [y/n]: \", \"maybe\"], [\"Continue setting up Debian now? [y/n]: \", \"y\"],
-  [$USER, \"dev\"], [\"@PASSWORD\", $PWJ],
+  [$USER, \"dev\"], [\"@PASSWORD\", $PWJ], [$SUDOQ, \"\"],
   [\"Registration complete.\", null], [$KEY, \"\"], [$DEV, \"n\"], [$MENU, \"0\"], [\"Done.\", null], [$KEY, \"\"]]"
 if [ "${SKIPPED:-0}" != 1 ]; then
     has 'Continuing the setup after the restart.'
@@ -412,7 +412,7 @@ echo "=== E2E 10-resume-new: /resume Ubuntu-24.04 (not registered) -> name from 
 E2E_ARGS="/resume ubuntu-24.04" \
 run_scenario "resume-new" '{"installed":[],"online":"utf16"}' "[
   [\"Continue setting up Ubuntu 24.04 LTS now? [y/n]: \", \"y\"],
-  [$USER, \"dev\"], [\"@PASSWORD\", $PWJ],
+  [$USER, \"dev\"], [\"@PASSWORD\", $PWJ], [$SUDOQ, \"\"],
   [\"Registration complete.\", null], [$KEY, \"\"], [$DEV, \"n\"], [$MENU, \"0\"], [\"Done.\", null], [$KEY, \"\"]]"
 if [ "${SKIPPED:-0}" != 1 ]; then
     has 'Selected: Ubuntu 24.04 LTS   [wsl.exe --install -d Ubuntu-24.04]'
@@ -512,6 +512,35 @@ if [ "${SKIPPED:-0}" != 1 ]; then
     grep -qF 'Press any key' "$OUT" && bad "auto mode waited for a key" || ok
     grep -qF 'Node, Docker, GitHub CLI?' "$OUT" && bad "auto mode asked about dev tools" || ok
     [ "$(calls leak)" = "ok" ] && ok || bad "credential forwarding: $(calls leak)"
+fi
+end_scenario
+
+echo "=== E2E 12-sudo-password: menu, sudo mode 2 -> sudoers rule without NOPASSWD ==="
+run_scenario "sudo-password" '{"installed":["Debian"],"online":"utf16"}' "[
+  [$MENU, \"1\"], [$MENU, \"2\"], [$USER, \"dev\"], [\"@PASSWORD\", $PWJ], [$SUDOQ, \"x\"], [$SUDOQ, \"2\"],
+  [\"Registration complete.\", null], [$KEY, \"\"], [\"[y/n]: \", \"n\"], [$MENU, \"0\"], [\"Done.\", null], [$KEY, \"\"]]"
+if [ "${SKIPPED:-0}" != 1 ]; then
+    [ "$(cat "$ST/root-Debian/etc/sudoers.d/dev" 2>/dev/null)" = "dev ALL=(ALL) ALL" ] && ok || bad "sudoers got [$(cat "$ST/root-Debian/etc/sudoers.d/dev" 2>/dev/null)]"
+    [ "$(calls leak)" = "ok" ] && ok || bad "credential forwarding: $(calls leak)"
+fi
+end_scenario
+
+echo "=== E2E 12-auto-sudo: /auto /tools no /sudo password -> rule and self-check follow ==="
+E2E_ARGS="/auto Debian /user dev /tools no /sudo password" WSL_SETUP_PASS_B64="$PW_B64" \
+run_scenario "auto-sudo" '{"installed":["Debian"],"online":"utf16","sudo_needs_password":true}' "[]"
+if [ "${SKIPPED:-0}" != 1 ]; then
+    has '[OK] sudo asks for the password, as chosen'
+    has 'Automatic setup finished and every check passed.'
+    [ "$(cat "$ST/root-Debian/etc/sudoers.d/dev" 2>/dev/null)" = "dev ALL=(ALL) ALL" ] && ok || bad "sudoers got [$(cat "$ST/root-Debian/etc/sudoers.d/dev" 2>/dev/null)]"
+fi
+end_scenario
+
+echo "=== E2E 12-auto-sudo-tools: /sudo password with dev tools -> refused, nothing changed ==="
+E2E_ARGS="/auto Debian /user dev /sudo password" WSL_SETUP_PASS_B64="$PW_B64" \
+run_scenario "auto-sudo-tools" '{"installed":["Debian"],"online":"utf16"}' "[]"
+if [ "${SKIPPED:-0}" != 1 ]; then
+    has '/sudo password needs /tools no'
+    [ "$(calls fwdcount)" = "0" ] && ok || bad "went on to the account setup"
 fi
 end_scenario
 
