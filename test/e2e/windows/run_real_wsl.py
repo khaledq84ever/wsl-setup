@@ -244,6 +244,40 @@ def check_diag(distro):
     check(PW not in rep and base64.b64encode(PW.encode()).decode() not in rep, "the password is in the report")
 
 
+def check_manage(distro):
+    """Main menu 4 against real WSL: back up, remove, then restore the backup
+    with the command the tool prints. The account and files must survive."""
+    print("=== REAL WSL manage: menu 4, backup -> remove -> wsl --import ===", flush=True)
+    folder = tempfile.mkdtemp(prefix="wsl backup ")
+    rc, _ = wsl(distro, USER, "sh", "-c", "echo keep-me > ~/marker")
+    check(rc == 0, "could not write the marker file")
+    r = subprocess.run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", os.path.join(REPO, "manage.ps1"),
+                        "-Action", "List"], capture_output=True, text=True, timeout=120)
+    m = re.search(r"(?m)^\s*(\d+)\.  " + re.escape(distro) + r"   \(WSL 2, default\)", r.stdout)
+    check(m is not None, f"{distro} is not listed as the default: {r.stdout!r}")
+    if not m:
+        return
+    num, delete = m.group(1), "or press Enter to cancel: "
+    con = Console(["cmd.exe", "/c", os.path.join(REPO, "wsl-setup.bat"), "/menu"], REPO, dict(os.environ))
+    err = con.drive([
+        [MENU, "4"], [MENU, num], [MENU, "2"], ["is now the default", None], [KEY, ""],
+        [MENU, num], [MENU, "3"], ["Save the backup in: ", folder], ["Backup saved: ", None, 900], [KEY, ""],
+        [MENU, num], [MENU, "4"], [delete, distro.upper()], ["nothing was removed", None], [KEY, ""],
+        [MENU, num], [MENU, "4"], [delete, distro], ["everything in it was removed", None, 300], [KEY, ""],
+        [MENU, "0"], [MENU, "0"], ["Done.", None], [KEY, ""]])
+    out = con.text()
+    check(err is None, f"manage driver: {err} {out[-2500:]}")
+    check(distro not in registered(), f"{distro} is still registered")
+    tars = glob.glob(os.path.join(folder, "*.tar"))
+    check(len(tars) == 1 and os.path.getsize(tars[0]) > 50_000_000, f"backup files {os.listdir(folder)}")
+    if err or len(tars) != 1:
+        return
+    r = subprocess.run(["wsl.exe", "--import", distro, os.path.join(folder, distro), tars[0]], capture_output=True, timeout=900)
+    check(r.returncode == 0, f"wsl --import: {r.returncode} {r.stdout!r} {r.stderr!r}")
+    r = subprocess.run(["wsl.exe", "-d", distro, "--exec", "sh", "-c", "id -un; cat ~/marker"], capture_output=True, timeout=300)
+    check(r.stdout.decode("utf-8", "replace").split() == [USER, "keep-me"], f"restored distro: {r.stdout!r} {r.stderr!r}")
+
+
 def main():
     distro = os.environ.get("WSL_DISTRO", "Debian")
     print(f"registered before the test: {registered()}", flush=True)
@@ -262,6 +296,7 @@ def main():
     check_sudo_password(distro)
     check_launcher()
     check_diag(distro)
+    check_manage(distro)
     for rnd, out in shown:
         print(f"----- {rnd} console -----\n{out}\n-----")
     print(f"\n REAL WSL RESULTS: {passed} passed, {failed} failed", flush=True)

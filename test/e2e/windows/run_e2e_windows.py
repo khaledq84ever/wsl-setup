@@ -737,6 +737,28 @@ def main():
         check(sum(1 for c in calls(st) if c["argv"] == ["--status"]) == 1, "diag.ps1 did not ask wsl --status once")
         if failed > before: shown.append(st)
 
+        print("=== WIN E2E 5-manage: menu 4 -> backup, wrong name, remove (real registry) ===", flush=True)
+        YN, SAVE, DEL = "[y/n]: ", "Save the backup in: ", "or press Enter to cancel: "
+        bdir = os.path.join(work, "my backups & co!")
+        st, out = run_scenario("manage", {"installed": ["Debian", "Ubuntu", "docker-desktop"], "default": "Ubuntu", "online": "utf8"}, [
+            [MENU, "4"], [MENU, "2"], ["is not a distro you can manage here", None], [KEY, ""],
+            [MENU, "1"], [MENU, "1"], ["fake shell as root", None],
+            [MENU, "1"], [MENU, "2"], ["Debian is now the default", None], [KEY, ""],
+            [MENU, "1"], [MENU, "3"], [SAVE, bdir], ["Backup saved: ", None], [KEY, ""],
+            [MENU, "3"], [MENU, "4"], [DEL, "ubuntu"], ["nothing was removed", None], [KEY, ""],
+            [MENU, "3"], [MENU, "4"], [DEL, "Ubuntu"], ["Ubuntu and everything in it was removed", None], [KEY, ""],
+            [MENU, "u"], [YN, "y"], ["WSL is up to date", None], [KEY, ""],
+            [MENU, "s"], [YN, "n"], [MENU, "0"],
+            [MENU, "1"], ["Ubuntu 24.04 LTS", None], [MENU, "0"], [MENU, "0"], ["Done.", None], [KEY, ""]], work, bindir, bash)
+        before = failed
+        check("4.  Manage installed distros" in out, "main menu lacks entry 4")
+        check("docker-desktop   (belongs to another app" in out, "docker-desktop is not marked")
+        acts = [c["argv"][:2] for c in calls(st) if c["argv"][:1] and c["argv"][0] in ("--set-default", "--export", "--unregister", "--update", "--shutdown")]
+        check(acts == [["--set-default", "Debian"], ["--export", "Debian"], ["--unregister", "Ubuntu"], ["--update"]], f"wsl was asked {acts}")
+        tars = os.listdir(bdir) if os.path.isdir(bdir) else []
+        check(len(tars) == 1 and tars[0].endswith(".tar"), f"backup files {tars}")
+        if failed > before: shown.append(st)
+
         print("=== WIN E2E 6: start.bat, no distro for this account -> says why, waits ===", flush=True)
         st, out = run_scenario("start-nodistro", {"installed": [], "default": ""}, [[KEY, ""]],
                                work, bindir, bash, bat="start.bat")

@@ -130,6 +130,8 @@ jobs:
             tests: diag preflight
           - helpers: resume selfcheck
             tests: resume selfcheck
+          - helpers: manage
+            tests: manage
     steps:
       - uses: actions/checkout@v7
 
