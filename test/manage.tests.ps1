@@ -59,6 +59,7 @@ foreach ($c in @(@('2', 0, 'Debian'), @('5', 0, 'Ubuntu'), @('1', 1, ''), @('3',
 
 Write-Host '=== MANAGE: default, update, shutdown ==='
 Want 'default' (Run-Mg Default @{ WSL_SETUP_DISTRO = 'Ubuntu' }) 0 @('[OK] Ubuntu is now the default', 'wsl says hello') '[--set-default][Ubuntu]'
+Want 'default, other case' (Run-Mg Default @{ WSL_SETUP_DISTRO = 'ubuntu' }) 1 @('[ERROR] That distro is not installed')
 Want 'default fails' (Run-Mg Default @{ WSL_SETUP_DISTRO = 'Ubuntu' } 1) 1 @('[ERROR] Ubuntu could not be made the default') '[--set-default][Ubuntu]'
 Want 'update' (Run-Mg Update) 0 @('[OK] WSL is up to date.') '[--update]'
 Want 'update fails' (Run-Mg Update @{} 1) 1 @('[ERROR] WSL could not be updated') '[--update]'
