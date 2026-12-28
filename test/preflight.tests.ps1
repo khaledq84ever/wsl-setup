@@ -42,6 +42,10 @@ Test-Pre 'nothing readable'                  (Args3 Unknown Unknown Unknown) 0 @
 $env:WSL_SETUP_PREFLIGHT_VMP = 'Disabled'; $env:WSL_SETUP_PREFLIGHT_HV = 'False'; $env:WSL_SETUP_PREFLIGHT_FW = 'False'
 try {
     Test-Pre 'env hooks' @() 3 @("[WARN] $VIRT", "[INFO] $VMPOFF") @()
+    # The other firmware value too: a machine whose real flag is "off" (the CI
+    # runners) would give the answer above even if the hook were ignored.
+    $env:WSL_SETUP_PREFLIGHT_FW = 'True'
+    Test-Pre 'env hooks, VT on' @() 0 @("[INFO] $VMPOFF") @('[WARN]')
 } finally {
     Remove-Item Env:WSL_SETUP_PREFLIGHT_VMP, Env:WSL_SETUP_PREFLIGHT_HV, Env:WSL_SETUP_PREFLIGHT_FW -ErrorAction SilentlyContinue
 }

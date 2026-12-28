@@ -19,7 +19,7 @@ import base64, glob, json, os, re, shutil, subprocess, sys, tempfile, threading,
 if os.environ.get("E2E_WINDOWS_CI") != "1":
     sys.exit("refusing to run: set E2E_WINDOWS_CI=1 (this test hides System32\\wsl.exe; CI machines only)")
 
-from winpty import PtyProcess  # pip install pywinpty
+from winpty import PTY, PtyProcess  # pip install pywinpty
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 E2E = os.path.dirname(HERE)
@@ -113,7 +113,15 @@ class Console:
     """The .bat in a real console. text() is everything shown, ANSI stripped."""
 
     def __init__(self, cmdline, cwd, env):
-        self.p = PtyProcess.spawn(cmdline, cwd=cwd, env=env, dimensions=(60, 220))
+        if isinstance(cmdline, str):
+            # Exactly this command line (a RunOnce entry): PtyProcess.spawn
+            # would split it and quote it again. "<exe>" <rest, untouched>
+            exe, rest = cmdline[1:].split('"', 1)
+            pty = PTY(220, 60)
+            pty.spawn(exe, cwd=cwd, env="".join(f"{k}={v}\0" for k, v in env.items()), cmdline=rest)
+            self.p = PtyProcess(pty)
+        else:
+            self.p = PtyProcess.spawn(cmdline, cwd=cwd, env=env, dimensions=(60, 220))
         self.raw = []
         self.lock = threading.Lock()
         threading.Thread(target=self._read, daemon=True).start()
@@ -556,9 +564,13 @@ def main():
                         "PATH": bindir + os.pathsep + os.environ["PATH"]})
             env.update(resume_env("exact"))
             # A string, not a list: CreateProcess gets exactly what RunOnce holds.
-            r = subprocess.run(v[0], input="n\r\n0\r\n\r\n", capture_output=True, text=True,
-                               cwd=os.environ["SystemRoot"], env=env, timeout=180)
-            exact = ANSI.sub("", r.stdout + r.stderr)
+            # In a real console, like after a sign-in: with piped input the
+            # PowerShell helpers eat the answers and the menu never ends.
+            con = Console(v[0], os.environ["SystemRoot"], env)
+            err = con.drive([["Continue setting up Ubuntu-24.04 now? [y/n]: ", "n"],
+                             [MENU, "0"], ["Done.", None], [KEY, ""]])
+            exact = con.text()
+            check(err is None, f"driver: {err}: {exact[-1500:]!r}")
             check("Continuing the setup after the restart." in exact, f"did not resume: {exact[-1500:]!r}")
             check("Continue setting up Ubuntu-24.04 now? [y/n]:" in exact, "resume question missing")
             check("These files are missing" not in exact, "the .bat did not find its own folder")
