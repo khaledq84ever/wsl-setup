@@ -312,6 +312,10 @@ def main():
     legacy = os.environ.get("WSL_LEGACY_DISTRO")
     if legacy:
         check(legacy not in registered(), f"{legacy} is there already - nothing would be tested")
+        # What the .bat runs on a PC without WSL. Here the features are on
+        # already: this only proves that the real wsl.exe takes the command.
+        r = subprocess.run(["wsl.exe", "--install", "--no-distribution"], capture_output=True, timeout=300)
+        check(r.returncode == 0, f"wsl --install --no-distribution: {r.returncode} {r.stdout!r}")
         check_legacy(legacy)
         print(f"\n REAL WSL RESULTS: {passed} passed, {failed} failed", flush=True)
         sys.exit(1 if failed else 0)
