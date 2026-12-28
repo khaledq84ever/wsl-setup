@@ -305,9 +305,43 @@ def check_legacy(distro):
     check(rc == 0 and o == USER, f"{distro}: id -un: rc={rc} {o!r}")
 
 
+def check_oneclick(distro):
+    """No arguments, Enter for the recommended distro, a username, a password:
+    then the first `wsl` must be a plain shell. Ubuntu ships a first-run script
+    that WSL starts at that moment (provisioning text, a metrics question)."""
+    print(f"=== REAL WSL one-click: {distro} ===", flush=True)
+    con = Console(["cmd.exe", "/c", os.path.join(REPO, "wsl-setup.bat")], REPO, dict(os.environ))
+    err = con.drive([
+        ["Install which distro [1]: ", ""], [UPROMPT, USER], [PWD1, PW], [PWD2, PW],
+        ["Press Enter to start, or type n to cancel: ", ""], ["Dev-tools setup finished.", None],
+        ["Setup finished", None, 300], [MENU, "0"], ["Done.", None], [KEY, ""]])
+    out = con.text()
+    print(out[out.find("Verifying the setup"):] if err is None else out[-4000:], flush=True)
+    check(err is None, f"driver: {err}")
+    check("[ERROR]" not in out and "[FAIL]" not in out, "console shows an [ERROR] or [FAIL]")
+    check(distro in registered(), f"{distro} is not registered: {registered()}")
+    check_distro(distro)
+    check_dev_tools(distro)
+    print("=== REAL WSL one-click: the first wsl ===", flush=True)
+    con = Console(["wsl.exe"], REPO, dict(os.environ))
+    err = con.drive([["$ ", "id -un; echo MARK-$((6*7))", 180], ["MARK-42", "exit", 60]])
+    out = con.text()
+    print(out[-2500:], flush=True)
+    check(err is None and USER in [l.strip() for l in out.splitlines()], f"no shell as {USER}: {err}")
+    for s in ("Provisioning", "opt-in", "Create a default"):
+        check(s not in out, f"the first wsl shows {s!r}")
+
+
 def main():
     distro = os.environ.get("WSL_DISTRO", "Debian")
     print(f"registered before the test: {registered()}", flush=True)
+    # WSL_ONECLICK_DISTRO: only this check, in its own CI job too.
+    oneclick = os.environ.get("WSL_ONECLICK_DISTRO")
+    if oneclick:
+        check(oneclick not in registered(), f"{oneclick} is there already - nothing would be tested")
+        check_oneclick(oneclick)
+        print(f"\n REAL WSL RESULTS: {passed} passed, {failed} failed", flush=True)
+        sys.exit(1 if failed else 0)
     # WSL_LEGACY_DISTRO: only this check, in its own CI job (see test.yml).
     legacy = os.environ.get("WSL_LEGACY_DISTRO")
     if legacy:

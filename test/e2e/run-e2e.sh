@@ -743,6 +743,11 @@ has '[OK] Dev-tools setup finished.'
 has 'Default Distribution: Ubuntu'
 [ "$(calls installs)" = "Ubuntu" ] && ok || bad "installed [$(calls installs)], want Ubuntu"
 [ "$(calls setdefault)" = "Ubuntu" ] && ok || bad "default [$(calls setdefault)]"
+# Ubuntu's own first-run script is marked as done before the distro restarts.
+if [ "${SKIPPED:-0}" != 1 ]; then
+    got=$(python3 -c 'import json, sys; print(" ".join(a[1] if a[0] == "FIRSTRUN" else a[0] for a in (json.loads(l)["argv"] for l in open(sys.argv[1])) if a[0] in ("FIRSTRUN", "--terminate")))' "$ST/calls.jsonl")
+    case "$got" in "Ubuntu --terminate"*) ok;; *) bad "first-run mark and restart: [$got]";; esac
+fi
 end_scenario
 
 echo "=== E2E 13-oneclick-another: one-click, then another distro -> asks about dev tools again ==="

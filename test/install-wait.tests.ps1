@@ -38,6 +38,24 @@ $r = Run $install @('-Distro', 'Nope', '-WslExe', $bad, '-PollMs', '50')
 if ($r.Code -eq 5) { Ok } else { Bad "failure case: exit $($r.Code), want 5" }
 if ($r.Out -match 'WSL_E_DISTRO_NOT_FOUND') { Ok } else { Bad "failure output not shown/decoded: [$($r.Out)]" }
 
+# A temporary network error is tried again (3 tries in all), another error or
+# a legacy launcher's failure is not.
+$tries = "$tmp/tries"
+function Test-Retry([string]$label, [string]$err, [int]$okAt, [int]$wantCode, [int]$wantTries) {
+    Set-Content -Path $tries -Value ''
+    $net = New-Fake 'wsl-net' "echo x >> '$tries'; if [ `$(grep -c x '$tries') -ge $okAt ]; then exit 0; fi; echo 'Error code: Wsl/InstallDistro/$err'; exit 7"
+    $r = Run $install @('-Distro', 'X', '-WslExe', $net, '-PollMs', '50', '-RetrySec', '0.1')
+    $n = @(Get-Content $tries | Where-Object { $_ -eq 'x' }).Count
+    if ($r.Code -eq $wantCode -and $n -eq $wantTries) { Ok } else { Bad "retry, ${label}: exit $($r.Code) after $n tries, want $wantCode after $wantTries [$($r.Out)]" }
+    if (($r.Out -match 'trying again') -eq ($wantTries -gt 1)) { Ok } else { Bad "retry, ${label}: message [$($r.Out)]" }
+    if (($r.Out -match 'Error code:') -eq ($wantCode -ne 0)) { Ok } else { Bad "retry, ${label}: wsl.exe's text [$($r.Out)]" }
+}
+Test-Retry 'works at the 3rd try' 'HTTP_E_STATUS_SERVICE_UNAVAIL' 3 0 3
+Test-Retry 'never works' 'WININET_E_CONNECTION_RESET' 9 7 3
+Test-Retry 'hex code' '0x801901f8' 2 0 2
+Test-Retry 'not a network error' 'WSL_E_DISTRO_NOT_FOUND' 9 7 1
+Test-Retry 'not found on the server' 'HTTP_E_STATUS_NOT_FOUND' 9 7 1
+
 # Exits before the first progress poll - must still report its real code.
 $fast = New-Fake 'wsl-fast' 'exit 3'
 $r = Run $install @('-Distro', 'X', '-WslExe', $fast, '-PollMs', '50')

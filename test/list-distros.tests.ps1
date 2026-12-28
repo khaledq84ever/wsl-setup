@@ -50,7 +50,7 @@ function Invoke-Lister([string[]]$extra) {
     [pscustomobject]@{ Rows = @(($r.Out -split "`r?`n") | Where-Object { $_ }); Code = $r.Code; Err = $r.Err }
 }
 function Test-List([string]$label, [string]$file, [string[]]$expect, [int]$code) {
-    $r = Invoke-Lister @('-WslExe', $fake, '-WslArgs', $file)
+    $r = Invoke-Lister @('-WslExe', $fake, '-WslArgs', $file, '-RetrySec', '0.1')
     if ($r.Code -ne $code) { Bad "$label`: exit $($r.Code), want $code"; return }
     $got = $r.Rows -join "`n"; $exp = $expect -join "`n"
     if ($got -ceq $exp) { Ok } else { Bad "$label`: rows differ`n    got: $($r.Rows -join ' / ')`n   want: $($expect -join ' / ')" }
@@ -92,13 +92,25 @@ Test-List 'network error utf16' (Write-Case 'err16' $errText "`r`n" 'utf16') @()
 Test-List 'network error utf8' (Write-Case 'err8' $errText "`r`n" 'utf8') @() 1
 Test-List 'empty output' (Write-Case 'empty' @() '' 'utf8') @() 1
 # The error text must reach stderr so the user sees why.
-$r = Invoke-Lister @('-WslExe', $fake, '-WslArgs', "$tmp/err16")
+$r = Invoke-Lister @('-WslExe', $fake, '-WslArgs', "$tmp/err16", '-RetrySec', '0.1')
 if ($r.Err -match 'WININET_E_NAME_NOT_RESOLVED') { Ok } else { Bad "error text not shown on stderr: [$($r.Err)]" }
 # Same when wsl.exe wrote its error to its own stderr, not stdout.
 $fakeErr = New-Fake 'fake-wsl-stderr' 'cat "$1" >&2'
-$r = Invoke-Lister @('-WslExe', $fakeErr, '-WslArgs', "$tmp/err8")
+$r = Invoke-Lister @('-WslExe', $fakeErr, '-WslArgs', "$tmp/err8", '-RetrySec', '0.1')
 if ($r.Code -eq 1) { Ok } else { Bad "error on stderr only: exit $($r.Code), want 1" }
 if ($r.Err -match 'WININET_E_NAME_NOT_RESOLVED') { Ok } else { Bad "wsl.exe's own stderr not shown: [$($r.Err)]" }
+# A temporary network error is tried again (3 tries in all), another is not.
+$tries = "$tmp/tries"
+foreach ($c in @(@('HTTP_E_STATUS_SERVICE_UNAVAIL', 3, 0, 3), @('WININET_E_NAME_NOT_RESOLVED', 9, 1, 3), @('WSL_E_WSL_OPTIONAL_COMPONENT_REQUIRED', 9, 1, 1))) {
+    Set-Content -Path $tries -Value ''
+    $net = New-Fake 'wsl-net' "echo x >> '$tries'; if [ `$(grep -c x '$tries') -ge $($c[1]) ]; then echo 'NAME    FRIENDLY NAME'; echo 'Debian  Debian GNU/Linux'; else echo 'Error code: Wsl/$($c[0])'; fi"
+    $r = Invoke-Lister @('-WslExe', $net, '-RetrySec', '0.1')
+    $n = @(Get-Content $tries | Where-Object { $_ -eq 'x' }).Count
+    if ($r.Code -eq $c[2] -and $n -eq $c[3]) { Ok } else { Bad "retry $($c[0]): exit $($r.Code) after $n tries, want $($c[2]) after $($c[3])" }
+}
+# Both scripts must know the same temporary errors.
+$rx = @('list-distros.ps1', 'install-distro.ps1' | ForEach-Object { Select-String -LiteralPath (Join-Path (Split-Path $lister) $_) -Pattern '^\$Transient = ' | ForEach-Object Line })
+if ($rx.Count -eq 2 -and $rx[0] -ceq $rx[1]) { Ok } else { Bad 'the $Transient lines of list-distros.ps1 and install-distro.ps1 differ' }
 # wsl.exe missing -> exit 2; wsl.exe hanging -> killed, exit 2, promptly.
 $r = Invoke-Lister @('-WslExe', "$tmp/does-not-exist")
 if ($r.Code -eq 2 -and $r.Rows.Count -eq 0) { Ok } else { Bad "missing exe: exit $($r.Code)" }

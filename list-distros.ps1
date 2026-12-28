@@ -31,22 +31,30 @@ one-click flow: Ubuntu, else the newest Ubuntu-xx.yy, else Debian (the dev
 tools need apt). Microsoft's order is not a recommendation: it has started
 with other distros. None of these offered: the order stays.
 
+A temporary network error (a server that is briefly unavailable, Wi-Fi that is
+not connected yet right after a restart) is tried again, twice.
+
 Exit codes: 0 = rows printed, 1 = no rows found, 2 = wsl.exe could not be
 run or timed out. On failure, what wsl.exe said goes to stderr, which
 `for /f` does not capture, so it shows on the console for the user.
 
--WslExe / -WslArgs / -TimeoutSec exist for the test harness
+-WslExe / -WslArgs / -TimeoutSec / -RetrySec exist for the test harness
 (test/list-distros.tests.ps1); wsl-setup.bat uses the defaults.
 #>
 param(
     [string]$WslExe = 'wsl.exe',
     [string]$WslArgs = '--list --online',
     [int]$TimeoutSec = 90,
+    [double]$RetrySec = 3,
     [switch]$Fallback,
     [switch]$MarkInstalled,
     [switch]$RecommendedFirst
 )
 $ErrorActionPreference = 'Stop'
+
+# wsl.exe's codes for network errors that often pass by themselves (hex: HTTP
+# 408, 429, 500, 504). install-distro.ps1 has the same line.
+$Transient = 'HTTP_E_STATUS_(BAD_GATEWAY|SERVICE_UNAVAIL)|WININET_E_(TIMEOUT|CANNOT_CONNECT|NAME_NOT_RESOLVED|CONNECTION_ABORTED|CONNECTION_RESET|INVALID_SERVER_RESPONSE)|0x801901(98|ad|f4|f8)'
 
 # The cached catalog: `wsl --list --online` when this file was last updated.
 # Ubuntu first, like Microsoft's own output, so the one-click flow's
@@ -169,13 +177,17 @@ function Get-InstalledNames {
 if ($Fallback) {
     $rows = @(Get-CachedRows)
 } else {
-    try {
-        $text = Invoke-WslCapture $WslExe $WslArgs
-    } catch {
-        [Console]::Error.WriteLine("Could not run '$WslExe $WslArgs': $($_.Exception.Message)")
-        exit 2
+    for ($try = 1; ; $try++) {
+        try {
+            $text = Invoke-WslCapture $WslExe $WslArgs
+        } catch {
+            [Console]::Error.WriteLine("Could not run '$WslExe $WslArgs': $($_.Exception.Message)")
+            exit 2
+        }
+        $rows = @(Get-DistroRows $text)
+        if ($rows.Count -gt 0 -or $try -ge 3 -or $text -notmatch $Transient) { break }
+        Start-Sleep -Milliseconds ([int]($RetrySec * 1000))
     }
-    $rows = @(Get-DistroRows $text)
     if ($rows.Count -eq 0) {
         [Console]::Error.WriteLine("wsl.exe returned no distro list. It said:")
         [Console]::Error.WriteLine(($text -replace "`0", '').Trim())

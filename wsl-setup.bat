@@ -932,6 +932,13 @@ if not "!userScriptResult!"=="0" (
     goto MENU
 )
 
+REM  Some distros (Ubuntu, Fedora, openSUSE ...) have a first-run script that WSL
+REM  starts at the first plain `wsl`: it asks for an account, or on Ubuntu about
+REM  sending metrics. The account exists now, so mark that script as done, like
+REM  WSL does itself after it ran. WSL reads the mark when the distro starts.
+set "WSL_SETUP_DISTRO=!selectedName!"
+powershell -NoProfile -Command "try { Get-ChildItem 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Lxss' -ErrorAction Stop | Where-Object { $_.GetValue('DistributionName') -eq $env:WSL_SETUP_DISTRO -and $_.GetValue('RunOOBE') } | ForEach-Object { Set-ItemProperty -LiteralPath $_.PSPath -Name RunOOBE -Value 0 } } catch { }"
+
 echo Restarting !selectedFriendly! so the new default user takes effect ...
 wsl.exe --terminate !selectedName! >nul 2>&1
 
