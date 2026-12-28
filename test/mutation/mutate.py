@@ -12,6 +12,9 @@ in the tests, not in the helper.
   python3 test/mutation/mutate.py wait install    only these (wait, install, list, status,
                                                   diag, preflight, resume, selfcheck, user, devtools)
 
+  python3 test/mutation/mutate.py --check         only check that every mutant still fits its
+                                                  script (instant; part of test/run-tests.sh)
+
 PWSH=... picks the PowerShell (default pwsh); PWSH=powershell runs it on
 Windows PowerShell 5.1, as the CI "mutation" job does. Mutants marked PS51
 only show on 5.1 (they undo a 5.1 workaround) and are skipped elsewhere;
@@ -22,7 +25,7 @@ with ITER=2 and without its PowerShell and end-to-end parts. Only
 enable_systemd is mutated in setup-dev-tools.sh: the rest of that script
 installs packages and is only run for real, by the real-WSL CI job.
 
-Not part of test/run-tests.sh: it takes several minutes, because a mutant
+The run itself is not part of test/run-tests.sh: it takes several minutes, because a mutant
 that makes a helper wait forever is only caught by its tests hanging.
 """
 import os, signal, subprocess, sys
@@ -87,7 +90,7 @@ LIST = [
  ("cmd-special characters left in the friendly name", " -replace '[!^|%\"]', '').Trim()", ").Trim()"),
  ("empty friendly name not replaced by the name", "        if (-not $friendly) { $friendly = $name }\n", ""),
  ("fields swapped", "'{0}|{1}{2}' -f", "'{1}|{0}{2}' -f"),
- ("cannot run wsl.exe: exit 2 -> exit 0", "$($_.Exception.Message)\")\n        exit 2\n", "$($_.Exception.Message)\")\n        exit 0\n"),
+ ("cannot run wsl.exe: exit 2 -> exit 0", "$($_.Exception.Message)\")\n            exit 2\n", "$($_.Exception.Message)\")\n            exit 0\n"),
  ("no rows: exit 1 -> exit 0", ".Trim())\n        exit 1\n", ".Trim())\n        exit 0\n"),
  ("rows printed: exit 0 -> exit 1", "$r.Friendly, $mark\n}\nexit 0\n", "$r.Friendly, $mark\n}\nexit 1\n"),
  ("what wsl.exe said is not shown when there are no rows", "    [Console]::Error.WriteLine(($text -replace \"`0\", '').Trim())\n", ""),
@@ -339,6 +342,15 @@ def run_tests(test, fail_fast=True):
     return p.returncode != 0, (fails[0][:100] if fails else "")
 
 
+def stale(key):
+    """The mutants whose text is not in the script exactly once any more."""
+    target, _, mutants = TARGETS[key]
+    norm = open(os.path.join(repo, target), "rb").read().decode().replace("\r\n", "\n")
+    return [f"{target}: mutant {name!r} matches {norm.count(o)} places - mutate.py is out of date"
+            for name, old, new in mutants
+            for o, _ in (old if isinstance(old, list) else [(old, new)]) if norm.count(o) != 1]
+
+
 def mutate(key):
     target, test, mutants = TARGETS[key]
     path = os.path.join(repo, target)
@@ -352,8 +364,6 @@ def mutate(key):
     try:
         for name, old, new in mutants:
             edits = old if isinstance(old, list) else [(old, new)]   # a mutant may need several edits
-            for o, _ in edits:
-                assert norm.count(o) == 1, f"{target}: mutant {name!r} matches {norm.count(o)} places - mutate.py is out of date"
             if name.startswith("WIN:") and os.name != "nt":
                 print(f"skipped   {name}", flush=True)
                 continue
@@ -374,10 +384,16 @@ def mutate(key):
     return survived
 
 
-keys = sys.argv[1:] or list(TARGETS)
+# --check: only that every mutant still fits its script (test/run-tests.sh).
+check_only = "--check" in sys.argv[1:]
+keys = [a for a in sys.argv[1:] if a != "--check"] or list(TARGETS)
 for k in keys:
     if k not in TARGETS:
         sys.exit(f"unknown helper {k!r} - choose from {', '.join(TARGETS)}")
+problems = [m for k in keys for m in stale(k)]
+if problems or check_only:
+    print("\n".join(problems) or "every mutant fits its script")
+    sys.exit(1 if problems else 0)
 total = sum(mutate(k) for k in keys)
 print(f"TOTAL: {total} mutant(s) survived" if total else "TOTAL: every mutant was killed")
 sys.exit(1 if total else 0)
