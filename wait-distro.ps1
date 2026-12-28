@@ -32,8 +32,7 @@ function Test-Ready([int]$Ms) {
     $psi.FileName = $WslExe
     $psi.Arguments = "-d $Distro -u root -- true"
     $psi.UseShellExecute = $false
-    # Its own hidden console swallows the output. Not pipes: a child of a
-    # stopped wsl.exe could keep them open, and PowerShell waits for them.
+    # Its own hidden console swallows the output, which nobody needs here.
     $psi.CreateNoWindow = $true
     try { $p = [System.Diagnostics.Process]::Start($psi) } catch { return $false }
     if (-not $p.WaitForExit($Ms)) { try { $p.Kill() } catch { }; return $false }

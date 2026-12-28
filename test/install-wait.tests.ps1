@@ -86,7 +86,8 @@ if ($r.Code -eq 1) { Ok } else { Bad "probe exits -1: exit $($r.Code), want 1 (n
 $hangs = New-Fake 'wsl-hangs' 'exec sleep 40'
 foreach ($c in @(@('hang', (Join-Path $tmp 'no-such-key'), 1), @('hang, restart pending', $key, 2))) {
     $sw = [Diagnostics.Stopwatch]::StartNew()
-    $r = Run $wait @('-Distro', 'Debian', '-WslExe', $hangs, '-TimeoutSec', '2', '-IntervalSec', '0.2', '-RebootKeys', $c[1])
+    # Not Run: its pipe stays open until the fake's leftover sleep ends.
+    $r = Invoke-Script $wait @('-Distro', 'Debian', '-WslExe', $hangs, '-TimeoutSec', '2', '-IntervalSec', '0.2', '-RebootKeys', $c[1])
     if ($r.Code -eq $c[2] -and $sw.Elapsed.TotalSeconds -lt 20) { Ok } else { Bad "$($c[0]): exit $($r.Code) after $([int]$sw.Elapsed.TotalSeconds)s, want $($c[2])" }
 }
 
