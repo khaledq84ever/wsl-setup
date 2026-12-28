@@ -90,8 +90,10 @@ Test-Sc 'default user differs' @('-Distro', 'Dev', '-User', 'dev', '-Tools', 'no
     'WARN|wsl opens as root, not dev') @('PASS|wsl opens as dev')
 
 With-Knobs @{ SYSTEMD_OUT = 'offline' }
-Test-Sc 'systemd offline' @('-Distro', 'Dev', '-User', 'dev', '-Tools', 'no') 0 @(
+Test-Sc 'systemd offline' @('-Distro', 'Dev', '-User', 'dev', '-Tools', 'yes') 0 @(
     'WARN|systemd is not running') @('PASS|systemd is running')
+Test-Sc 'systemd offline, no Docker asked for' @('-Distro', 'Dev', '-User', 'dev', '-Tools', 'no') 0 @(
+    'SELFCHECK|4 passed, 0 warnings, 0 failed') @('systemd')
 
 With-Knobs @{ SYSTEMD_OUT = 'degraded' }
 Test-Sc 'systemd degraded' @('-Distro', 'Dev', '-User', 'dev', '-Tools', 'no') 0 @(

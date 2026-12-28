@@ -10,7 +10,8 @@ Checks, in order:
   PASS  the Linux account exists
   PASS  plain "wsl" logs in as that account (the default user)
   WARN  sudo asks for a password or not, as chosen (-Sudo)
-  WARN  systemd is running (Docker's service needs it)
+  WARN  systemd is running (Docker's service needs it: without -Tools yes, a
+        distro that does not use systemd is fine and gets no line)
   FAIL  each requested dev tool starts: node, docker, gh
   WARN  the Docker daemon answers and can run hello-world (network/systemd)
 
@@ -88,7 +89,7 @@ else { Show 'WARN' "sudo asks for a password (safe, just less convenient)" }
 $r = Run @('-d', $Distro, '-u', 'root', '--', 'timeout', '60', 'systemctl', 'is-system-running', '--wait')
 if ($r.Code -eq 0 -and $r.Out -ceq 'running') { Show 'PASS' 'systemd is running' }
 elseif ($r.Out -ceq 'degraded') { Show 'WARN' 'systemd is running but degraded' }
-else { Show 'WARN' 'systemd is not running (Docker may need it)' }
+elseif ($Tools -eq 'yes') { Show 'WARN' 'systemd is not running (Docker may need it)' }
 
 if ($Tools -eq 'yes') {
     foreach ($t in @(

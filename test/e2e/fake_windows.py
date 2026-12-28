@@ -203,6 +203,13 @@ def fake_wsl(argv, env):
         with Locked() as s:
             names = list(s["installed"])
         return ("".join(n + "\r\n" for n in names)).encode("utf-16-le"), b"", 0
+    if argv == ["--install", "--no-distribution"]:
+        # "old_wsl": a wsl.exe that does not know the option yet.
+        with Locked() as s:
+            if s.get("old_wsl"):
+                return err("Invalid command line option: --no-distribution\r\n", -1)
+        return out("The requested operation is successful. Changes will not be "
+                   "effective until the system is rebooted.\r\n")
     if argv and argv[0] == "--install":
         name = argv[argv.index("-d") + 1]
         # "install_fail" in the state: the download fails, with wsl.exe's

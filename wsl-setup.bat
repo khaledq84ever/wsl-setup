@@ -24,6 +24,7 @@ REM    /no-restart-prompt   /auto: never offer or schedule a restart
 REM    /list                print the live distro list and exit
 REM    /help                print this help and exit
 REM    /menu                skip one-click and show the classic menu
+REM    /oneclick            with /resume: go on in one-click mode
 REM  No options at all means one-click (see :ONECLICKSTART). Values are
 REM  validated before use; an unknown option stops with an error.
 set "AUTO_MODE="
@@ -37,6 +38,8 @@ set "HELP_ONLY="
 set "MENU_ONLY="
 set "ONECLICK="
 set "ONECLICK_FINISH="
+set "RESUME_ONECLICK="
+set "FEATURESTRIED="
 set "BADARG="
 :PARSEARGS
 if "%~1"=="" goto ARGSEND
@@ -53,6 +56,8 @@ if /i "%~1"=="/?" set "HELP_ONLY=1"
 if /i "%~1"=="/?" goto NEXTARG
 if /i "%~1"=="/menu" set "MENU_ONLY=1"
 if /i "%~1"=="/menu" goto NEXTARG
+if /i "%~1"=="/oneclick" set "RESUME_ONECLICK=1"
+if /i "%~1"=="/oneclick" goto NEXTARG
 if /i "%~1"=="/no-restart-prompt" set "AUTO_NORESTART=1"
 if /i "%~1"=="/no-restart-prompt" goto NEXTARG
 if /i "%~1"=="/resume" goto TAKEVAL
@@ -181,12 +186,13 @@ if not "%errorlevel%"=="0" (
     REM  copy says the name is missing.
     set "WSL_SETUP_RESUME_ASKED=!RESUME_ASKED!"
     set "WSL_SETUP_RESUME_DISTRO=!RESUME_DISTRO!"
+    set "WSL_SETUP_ONECLICK=!RESUME_ONECLICK!"
     set "WSL_SETUP_MENU=!MENU_ONLY!"
     REM  /auto goes along with all its options (RunOnce uses it too). The
     REM  snippet reads the AUTO_ variables set above and passes on only plain
     REM  values: a bad name is left out and a bad /tools becomes "invalid", so
     REM  the elevated copy stops with its usual message.
-    powershell -NoProfile -Command "try { $a = @(); if ($env:WSL_SETUP_RESUME_ASKED) { $a += '/resume'; if ($env:WSL_SETUP_RESUME_DISTRO -cmatch '^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$') { $a += $env:WSL_SETUP_RESUME_DISTRO } }; if ($env:WSL_SETUP_MENU) { $a += '/menu' }; if ($env:AUTO_MODE) { $a += '/auto'; if ($env:AUTO_DISTRO -cmatch '^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$') { $a += $env:AUTO_DISTRO }; if ($env:AUTO_USER -cmatch '^[a-z_][a-z0-9_-]{0,31}$') { $a += '/user', $env:AUTO_USER }; $a += '/tools'; if ($env:AUTO_TOOLS -in 'yes', 'no') { $a += $env:AUTO_TOOLS } else { $a += 'invalid' }; if ($env:AUTO_SUDO -eq 'password') { $a += '/sudo', 'password' } elseif ($env:AUTO_SUDO -ne 'nopasswd') { $a += '/sudo', 'invalid' }; if ($env:AUTO_NORESTART) { $a += '/no-restart-prompt' } }; $p = @{ FilePath = $env:WSL_SETUP_SELF; Verb = 'RunAs'; ErrorAction = 'Stop' }; if ($a.Count) { $p.ArgumentList = $a }; Start-Process @p } catch { exit 1 }"
+    powershell -NoProfile -Command "try { $a = @(); if ($env:WSL_SETUP_RESUME_ASKED) { $a += '/resume'; if ($env:WSL_SETUP_RESUME_DISTRO -cmatch '^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$') { $a += $env:WSL_SETUP_RESUME_DISTRO }; if ($env:WSL_SETUP_ONECLICK) { $a += '/oneclick' } }; if ($env:WSL_SETUP_MENU) { $a += '/menu' }; if ($env:AUTO_MODE) { $a += '/auto'; if ($env:AUTO_DISTRO -cmatch '^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$') { $a += $env:AUTO_DISTRO }; if ($env:AUTO_USER -cmatch '^[a-z_][a-z0-9_-]{0,31}$') { $a += '/user', $env:AUTO_USER }; $a += '/tools'; if ($env:AUTO_TOOLS -in 'yes', 'no') { $a += $env:AUTO_TOOLS } else { $a += 'invalid' }; if ($env:AUTO_SUDO -eq 'password') { $a += '/sudo', 'password' } elseif ($env:AUTO_SUDO -ne 'nopasswd') { $a += '/sudo', 'invalid' }; if ($env:AUTO_NORESTART) { $a += '/no-restart-prompt' } }; $p = @{ FilePath = $env:WSL_SETUP_SELF; Verb = 'RunAs'; ErrorAction = 'Stop' }; if ($a.Count) { $p.ArgumentList = $a }; Start-Process @p } catch { exit 1 }"
     if errorlevel 1 (
         echo.
         echo %CLR_RED%[ERROR]%CLR_RESET% Administrator rights were not granted - nothing was changed.
@@ -639,23 +645,25 @@ if "!alreadyInstalled!"=="1" (
     powershell -NoProfile -ExecutionPolicy Bypass -File "!SELF_DIR!preflight.ps1"
     set "preResult=!errorlevel!"
 )
-if "!alreadyInstalled!"=="0" if "!preResult!"=="4" if defined ONECLICK goto ONECLICKRESTART
+if "!alreadyInstalled!"=="0" if "!preResult!"=="5" if not defined FEATURESTRIED goto FEATURESFIRST
+REM  One-click asks no "Continue anyway?": a restart that is due comes first
+REM  (the install could not work before it), a warning is only shown.
+if "!alreadyInstalled!"=="0" if "!preResult!"=="4" if defined ONECLICK goto WAITREBOOT
 if "!alreadyInstalled!"=="0" if "!preResult!"=="4" goto PREFLIGHTRESTART
 if "!alreadyInstalled!"=="0" if "!preResult!"=="3" if defined ONECLICK goto ACCOUNT
 if "!alreadyInstalled!"=="0" if "!preResult!"=="3" goto PREFLIGHTWARN
 goto ACCOUNT
 
-REM  One-click: preflight printed its own explanation; a warning never stops
-REM  the flow and asks nothing. A restart that is already due gets a short
-REM  countdown instead of a y/n question - any key continues now, Ctrl+C
-REM  cancels. (The install then reports the restart itself if it needs one.)
-:ONECLICKRESTART
-set "countdown=!WSL_SETUP_COUNTDOWN!"
-if not defined countdown set "countdown=10"
-echo.
-echo   Continuing in !countdown! seconds. Press any key to continue now,
-echo   or Ctrl+C to cancel.
-timeout /t !countdown! >nul
+REM  Exit 5: the first WSL install on this PC. The features need a restart
+REM  before any distro can be installed, so turn them on now and restart before
+REM  asking for an account that would have to be typed again. Tried once per
+REM  run and not after a restart, so it can never go round in circles. If it
+REM  fails (an old wsl.exe does not know the option), the usual install follows.
+:FEATURESFIRST
+set "FEATURESTRIED=1"
+echo Turning on the Windows features WSL needs ...
+wsl.exe --install --no-distribution
+if "!errorlevel!"=="0" goto WAITREBOOT
 goto ACCOUNT
 
 REM  Exit 4: Virtual Machine Platform was just turned on and Windows has not
@@ -829,6 +837,7 @@ call :CLEARCREDS
 if defined AUTO_MODE goto AUTORESTART
 call :OFFERRESTART
 if "!errorlevel!"=="0" goto RESTARTING
+set "ONECLICK="
 pause
 goto MENUFRESH
 
@@ -1149,6 +1158,8 @@ REM  distro list offers (its friendly name comes from there). Then the usual
 REM  path from :GOTCHOICE: pre-flight, account questions, install, wait.
 :RESUME
 set "RESUME_ASKED="
+set "FEATURESTRIED=1"
+if defined RESUME_ONECLICK set "ONECLICK=1"
 call :WSLSTATUS
 cls
 echo %CLR_CYAN%=========================================================%CLR_RESET%
@@ -1440,6 +1451,9 @@ if /i "!rs!"=="n" exit /b 1
 if /i not "!rs!"=="y" goto OFFERASK
 set "WSL_SETUP_SELF=!SELF_PATH!"
 set "WSL_SETUP_RESUME_DISTRO=!selectedName!"
+REM  One-click stays one-click after the restart.
+set "WSL_SETUP_RESUME_ARGS="
+if defined ONECLICK set "WSL_SETUP_RESUME_ARGS= /oneclick"
 powershell -NoProfile -ExecutionPolicy Bypass -File "!SELF_DIR!resume.ps1" -Action Restart
 if "!errorlevel!"=="0" exit /b 0
 exit /b 1
