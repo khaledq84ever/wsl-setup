@@ -42,8 +42,8 @@ enable_systemd() {
 }
 
 # nvm's installer, pinned: raising the version means updating both lines.
-NVM_VERSION="v0.40.8"
-NVM_SHA256="48a0eee9a60e07422dce0eb5774754c83889570ca1ee2566c516acbe8af03a9e"
+NVM_VERSION="v0.42.0"
+NVM_SHA256="0c41bdc6d7fb9aa87d07a6e2dbac8584bc0ef76d59a2bfab625a83fe36917b80"
 
 # Download $1 to file $2 completely before anything uses it - a dropped
 # connection must never leave half a script running or half a key installed.

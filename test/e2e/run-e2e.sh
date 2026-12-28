@@ -384,6 +384,21 @@ if [ "${SKIPPED:-0}" != 1 ]; then
 fi
 end_scenario
 
+echo "=== E2E 9-first-ever: wsl.exe only turns the features on (exit 0) -> restart offered at once ==="
+# No restart key and no short wait: only the missing registration can tell.
+WSL_SETUP_REBOOT_KEYS="$WORK/no-such-key" \
+WSL_SETUP_RUNONCE_FILE="$WORK/runonce-first" WSL_SETUP_SHUTDOWN_EXE="$FAKE_SD" E2E_SD_LOG="$WORK/sd-first" \
+run_scenario "first-ever" '{"installed":[],"online":"utf16","features_only":true}' "[
+  [$MENU, \"1\"], [$MENU, \"6\"], [$USER, \"dev\"], [\"@PASSWORD\", $PWJ], [$SUDOQ, \"\"],
+  [\"Windows needs a restart\", null], [$OFFER, \"y\"],
+  [\"Windows restarts in 30 seconds.\", null], [$KEY, \"\"]]"
+if [ "${SKIPPED:-0}" != 1 ]; then
+    grep -qF 'to finish initializing' "$OUT" && bad "waited for a distro that is not there" || ok
+    grep -qF '/resume Ubuntu-24.04' "$WORK/runonce-first" 2>/dev/null && ok || bad "no RunOnce entry"
+    [ "$(calls fwdcount)" = "0" ] && ok || bad "credentials forwarded to $(calls fwdcount) call(s)"
+fi
+end_scenario
+
 echo "=== E2E 9-restart-fail: Windows refuses the restart -> entry removed, menu back ==="
 WSL_SETUP_WAIT_TIMEOUT=3 WSL_SETUP_WAIT_INTERVAL=1 WSL_SETUP_REBOOT_KEYS="$WORK/reboot-pending-reboot" \
 WSL_SETUP_RUNONCE_FILE="$WORK/runonce-fail" WSL_SETUP_SHUTDOWN_EXE="$FAKE_SD" E2E_SD_LOG="$WORK/sd-fail" E2E_SD_RC=1 \
@@ -666,6 +681,26 @@ if [ "${SKIPPED:-0}" != 1 ]; then
     grep -qF -e "$PW" -e "$PW_B64" "$WORK/runonce-auto-y" 2>/dev/null && bad "the password is in the RunOnce entry" || ok
     [ -s "$WORK/sd-auto-y" ] && ok || bad "shutdown was not run"
     grep -qF 'Press any key' "$OUT" && bad "auto mode waited for a key" || ok
+fi
+end_scenario
+
+echo "=== E2E 12-auto-first-ever: the same with /auto /no-restart-prompt -> says so ==="
+WSL_SETUP_REBOOT_KEYS="$WORK/no-such-key" WSL_SETUP_RUNONCE_FILE="$WORK/runonce-afirst" \
+E2E_ARGS="/auto Ubuntu-24.04 /user dev /tools no /no-restart-prompt" WSL_SETUP_PASS_B64="$PW_B64" \
+run_scenario "auto-first-ever" '{"installed":[],"online":"utf16","features_only":true}' "[]"
+if [ "${SKIPPED:-0}" != 1 ]; then
+    has 'Restart Windows, then run the same /auto command again.'
+    grep -qF 'to finish initializing' "$OUT" && bad "waited for a distro that is not there" || ok
+    grep -qF 'install failed' "$OUT" && bad "called it a failure" || ok
+fi
+end_scenario
+
+echo "=== E2E 12-auto-badpass: WSL_SETUP_PASS_B64 is not base64 of UTF-8 -> refused before the install ==="
+E2E_ARGS="/auto Ubuntu-24.04 /user dev /tools no" WSL_SETUP_PASS_B64='my plain pass!' \
+run_scenario "auto-badpass" '{"installed":[],"online":"utf16"}' "[]"
+if [ "${SKIPPED:-0}" != 1 ]; then
+    has 'WSL_SETUP_PASS_B64 is not the base64 of a UTF-8 password.'
+    [ -z "$(calls installs)" ] && ok || bad "installed [$(calls installs)]"
 fi
 end_scenario
 

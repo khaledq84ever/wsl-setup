@@ -118,6 +118,9 @@ def register_lxss(name):
     """On real Windows, record the distro where wsl-setup.bat's registry
     check looks, like WSL does. E2EFake marks keys the test may delete."""
     if not ON_WINDOWS:
+        p = os.path.join(STATE, "lxss.txt")   # what install-distro.ps1 reads instead
+        if os.path.exists(p):
+            open(p, "a").write(name + "|2||\n")
         return
     import uuid, winreg
     k = winreg.CreateKey(winreg.HKEY_CURRENT_USER, LXSS + "\\{" + str(uuid.uuid4()) + "}")
@@ -207,6 +210,11 @@ def fake_wsl(argv, env):
         with Locked() as s:
             if s.get("install_fail"):
                 return err("Error code: Wsl/InstallDistro/WININET_E_CANNOT_CONNECT\r\n", -1)
+            # "features_only": the first WSL install on a PC. The real wsl.exe
+            # turns the Windows features on, skips the distro and exits 0.
+            if s.get("features_only"):
+                return out("The requested operation is successful. Changes will not be "
+                           "effective until the system is rebooted.\r\n")
         with Locked() as s:
             if name not in s["installed"]:
                 s["installed"].append(name)
@@ -348,7 +356,7 @@ def fake_wsl(argv, env):
                     return err(f"{tool}: command not found\n", 127)
                 return out(tool + " version 1.0\n")
         return out("\n")
-    if cmd[:1] == ["docker"]:
+    if cmd[:3] == ["timeout", "180", "docker"]:
         with Locked() as s:
             if s.get("docker_broken"):
                 return err("Cannot connect to the Docker daemon\n", 1)
@@ -429,7 +437,7 @@ def fake_powershell(argv, env, stdin_lines):
         crash = s.get("ps_crash")
     if crash and crash in joined:
         return b"", b"fake: the script crashed\n", 1
-    if "manage.ps1" in joined:   # no registry here: hand it the fake's distros
+    if "manage.ps1" in joined or "install-distro.ps1" in joined:   # no registry here: hand it the fake's distros
         with Locked() as s:
             rows = "".join(f"{n}|2||{'default' if n == s['default'] else ''}\n" for n in s["installed"])
         child["WSL_SETUP_LXSS_FILE"] = os.path.join(STATE, "lxss.txt")

@@ -20,6 +20,10 @@ Write-Host '=== INSTALL-DISTRO ==='
 function Get-InstallLogs { @(Get-ChildItem -LiteralPath ([IO.Path]::GetTempPath()) -Filter 'wsl_setup_install_*' -ErrorAction SilentlyContinue | ForEach-Object Name) }
 $logsBefore = Get-InstallLogs
 $argsFile = "$tmp/install-args"
+# Stands in for the registry: which distros are registered.
+$lxss = "$tmp/lxss.txt"
+$env:WSL_SETUP_LXSS_FILE = $lxss
+Set-Content -Path $lxss -Value @('Other|2||default', 'ubuntu-24.04|2||', 'X|2||')
 $ok = New-Fake 'wsl-ok' "echo `"`$*`" > '$argsFile'; for p in 10.0 55.5 100.0; do echo `"Downloading: `$p%`"; sleep 0.2; done; exit 0"
 $r = Run $install @('-Distro', 'Ubuntu-24.04', '-Friendly', "Ubuntu 24.04 LTS (it's fine)", '-WslExe', $ok, '-PollMs', '50')
 if ($r.Code -eq 0) { Ok } else { Bad "success case: exit $($r.Code) [$($r.Out)]" }
@@ -47,6 +51,57 @@ if ($r.Code -eq 0 -and $r.Out -notmatch 'Exception') { Ok } else { Bad "empty-lo
 
 $r = Run $install @('-Distro', 'X', '-WslExe', (Join-Path $tmp 'missing'))
 if ($r.Code -eq 1) { Ok } else { Bad "missing wsl.exe: exit $($r.Code), want 1" }
+
+# wsl.exe says success, but the distro is not registered: only the Windows
+# features were turned on (first WSL install on a PC). Not a success, not a
+# failure: 4 = restart first.
+$features = New-Fake 'wsl-features' 'echo "The requested operation is successful. Changes will not be effective until the system is rebooted."; exit 0'
+$noApps = "$tmp/no-apps"
+foreach ($d in 'Debian', 'OracleLinux_9_5') {
+    $r = Run $install @('-Distro', $d, '-WslExe', $features, '-PollMs', '50', '-AppsDir', $noApps)
+    if ($r.Code -eq 4) { Ok } else { Bad "features only, ${d}: exit $($r.Code), want 4 [$($r.Out)]" }
+}
+$four = New-Fake 'wsl-four' 'echo "real error"; exit 4'
+$r = Run $install @('-Distro', 'Debian', '-WslExe', $four, '-PollMs', '50')
+if ($r.Code -eq 1 -and $r.Out -match 'real error') { Ok } else { Bad "wsl.exe's own 4: exit $($r.Code), want 1 [$($r.Out)]" }
+
+# Legacy distro: wsl.exe has installed the app package only, and its launcher
+# must register the distro. The launcher has to be a real .exe on Windows.
+$apps = "$tmp/apps"
+$pkg = "$apps/3810OracleAmericaInc.OracleLinux9.5_dm28ctvqnhe9g"
+New-Item -ItemType Directory $pkg | Out-Null
+$legacy = @('-Distro', 'OracleLinux_9_5', '-WslExe', $features, '-PollMs', '50', '-AppsDir', $apps)
+$r = Run $install $legacy
+if ($r.Code -eq 1 -and $r.Out -match 'launcher was not found') { Ok } else { Bad "legacy, no launcher: exit $($r.Code) [$($r.Out)]" }
+$env:LAUNCH_ARGS = "$tmp/launch-args"
+if ($onWindows) {
+    Add-Type -OutputType ConsoleApplication -OutputAssembly ($pkg + '/oraclelinux95.exe') -TypeDefinition @'
+using System; using System.IO;
+class P { static int Main(string[] a) {
+    File.WriteAllText(Environment.GetEnvironmentVariable("LAUNCH_ARGS"), string.Join(" ", a));
+    string n = Environment.GetEnvironmentVariable("LAUNCH_REGISTERS");
+    if (n != null) File.AppendAllText(Environment.GetEnvironmentVariable("WSL_SETUP_LXSS_FILE"), n + "|2||\n");
+    Console.WriteLine("launcher says hello");
+    return int.Parse(Environment.GetEnvironmentVariable("LAUNCH_RC") ?? "0");
+} }
+'@
+} else {
+    Set-Content -Path "$pkg/oraclelinux95.exe" -Value "#!/bin/sh`nprintf '%s' `"`$*`" > `"`$LAUNCH_ARGS`"`n[ -z `"`$LAUNCH_REGISTERS`" ] || printf '%s|2||\n' `"`$LAUNCH_REGISTERS`" >> `"`$WSL_SETUP_LXSS_FILE`"`necho launcher says hello`nexit `${LAUNCH_RC:-0}"
+    chmod +x "$pkg/oraclelinux95.exe"
+}
+$r = Run $install $legacy
+if ($r.Code -eq 1 -and $r.Out -match 'is not registered') { Ok } else { Bad "legacy, launcher registers nothing: exit $($r.Code) [$($r.Out)]" }
+$env:LAUNCH_RC = '7'
+$r = Run $install $legacy
+if ($r.Code -eq 7 -and $r.Out -match 'launcher says hello') { Ok } else { Bad "legacy, launcher fails: exit $($r.Code) [$($r.Out)]" }
+$env:LAUNCH_RC = '0'; $env:LAUNCH_REGISTERS = 'OracleLinux_9_5'
+$r = Run $install $legacy
+if ($r.Code -eq 0) { Ok } else { Bad "legacy: exit $($r.Code), want 0 [$($r.Out)]" }
+if ((Get-Content -Raw "$tmp/launch-args").Trim() -ceq 'install --root') { Ok } else { Bad "launcher got [$(Get-Content -Raw "$tmp/launch-args")]" }
+Remove-Item "$tmp/launch-args"
+$r = Run $install $legacy
+if ($r.Code -eq 0 -and -not (Test-Path "$tmp/launch-args")) { Ok } else { Bad "legacy, already registered: exit $($r.Code), or the launcher ran again" }
+Remove-Item Env:WSL_SETUP_LXSS_FILE, Env:LAUNCH_ARGS, Env:LAUNCH_RC, Env:LAUNCH_REGISTERS
 
 $left = @(Get-InstallLogs | Where-Object { $logsBefore -notcontains $_ })
 if ($left.Count -eq 0) { Ok } else { Bad "install-distro.ps1 left log files behind: $($left -join ', ')" }

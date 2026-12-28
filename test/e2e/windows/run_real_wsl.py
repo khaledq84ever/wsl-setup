@@ -291,9 +291,30 @@ def check_manage(distro):
     check(r.stdout.decode("utf-8", "replace").split() == [USER, "keep-me"], f"restored distro: {r.stdout!r} {r.stderr!r}")
 
 
+def check_legacy(distro):
+    """A distro Microsoft offers only as an app package: wsl.exe --no-launch
+    does not register it, install-distro.ps1 has to."""
+    print(f"=== REAL WSL legacy: /auto {distro} ===", flush=True)
+    con = Console(["cmd.exe", "/c", os.path.join(REPO, "wsl-setup.bat"), "/auto", distro, "/user", USER, "/tools", "no"], REPO,
+                  dict(os.environ, WSL_SETUP_PASS_B64=base64.b64encode(PW.encode()).decode()))
+    err = con.drive([["Verifying the setup", None, 900]])
+    out = con.text()
+    check(err is None and "[FAIL]" not in out and "[ERROR]" not in out, f"{distro}: {err} {out[-3000:]}")
+    check(distro in registered(), f"{distro} is not registered: {registered()}")
+    rc, o = wsl(distro, USER, "id", "-un")
+    check(rc == 0 and o == USER, f"{distro}: id -un: rc={rc} {o!r}")
+
+
 def main():
     distro = os.environ.get("WSL_DISTRO", "Debian")
     print(f"registered before the test: {registered()}", flush=True)
+    # WSL_LEGACY_DISTRO: only this check, in its own CI job (see test.yml).
+    legacy = os.environ.get("WSL_LEGACY_DISTRO")
+    if legacy:
+        check(legacy not in registered(), f"{legacy} is there already - nothing would be tested")
+        check_legacy(legacy)
+        print(f"\n REAL WSL RESULTS: {passed} passed, {failed} failed", flush=True)
+        sys.exit(1 if failed else 0)
     shown = []
     for rnd in ("first-run", "re-run"):
         dev_tools = rnd == "re-run"   # round 2 also installs the dev tools for real

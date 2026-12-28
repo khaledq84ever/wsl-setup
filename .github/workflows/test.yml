@@ -190,3 +190,31 @@ jobs:
         working-directory: test/e2e/windows
         run: python run_real_wsl.py
 
+  # A distro Microsoft offers only as an app package. On windows-2025, because
+  # wsl.exe cannot install app packages on the windows-2022 image (0x800706d9).
+  real-wsl-legacy:
+    name: Windows - real Oracle Linux from its app package (no fakes)
+    runs-on: windows-2025
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: Vampire/setup-wsl@v7
+        continue-on-error: true
+        with:
+          distribution: Debian-13
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Install pywinpty
+        run: python -m pip install --disable-pip-version-check pywinpty
+
+      - name: wsl-setup.bat /auto OracleLinux_9_5
+        env:
+          E2E_WINDOWS_CI: "1"
+          E2E_STEP_TIMEOUT: "600"
+          WSL_LEGACY_DISTRO: OracleLinux_9_5
+        working-directory: test/e2e/windows
+        run: python run_real_wsl.py
