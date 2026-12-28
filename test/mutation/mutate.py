@@ -146,6 +146,11 @@ DEVTOOLS = [
  ("existing [boot] ignored (second one added)", "elif [ -f \"$conf\" ] && grep -Eq '^[[:space:]]*\\[boot\\]' \"$conf\"; then", "elif false; then"),
  ("[boot] glued onto an unterminated last line", "nl=$'\\n'", "nl=''"),
  ("wsl.conf overwritten instead of appended", "| $SUDO tee -a \"$conf\" >/dev/null", "| $SUDO tee \"$conf\" >/dev/null"),
+ ("nvm installer run without the checksum", "elif ! sha256_ok \"$tmp\" \"$NVM_SHA256\"; then", "elif false; then"),
+ ("failed nvm download ignored", "    if ! fetch \"https://raw.githubusercontent.com", "    if fetch \"https://raw.githubusercontent.com"),
+ ("Docker repository not checked for this release", "if [ \"$code\" = 200 ]; then", "if true; then"),
+ ("no answer treated as no repository", "elif [ \"$code\" != 404 ]; then", "elif false; then"),
+ ("missing Docker key ignored", "Docker's signing key.\" >&2\n            return 1", "Docker's signing key.\" >&2"),
 ]
 
 DIAG = [

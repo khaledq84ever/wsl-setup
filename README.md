@@ -113,7 +113,7 @@ The report contains:
 
 ### Dev tools (Node, Docker, GitHub CLI)
 
-`setup-dev-tools.sh` installs nvm/Node (LTS), Docker Engine, and the GitHub CLI inside a **Debian/Ubuntu-based** WSL distro. On other distros it stops right away with a clear message instead of failing halfway. Two ways to run it:
+`setup-dev-tools.sh` installs nvm/Node (LTS), Docker Engine, and the GitHub CLI inside a **Debian/Ubuntu-based** WSL distro. The nvm installer is pinned and only runs if its SHA-256 matches; Docker comes from Docker's own apt repository (Kali and others it doesn't publish for get the distro's `docker.io`), so `apt upgrade` keeps it current. Nothing is piped from the internet into a shell. On other distros it stops right away with a clear message instead of failing halfway. Two ways to run it:
 
 - **During `wsl-setup.bat`** — after a distro is set up, the script offers to run it for you inside that distro (`[y/n]` prompt). Pick `y` and it runs unattended (the passwordless sudo set up above lets `apt`/Docker install without prompts).
 - **Manually, anytime** — from inside a WSL shell:

@@ -41,6 +41,84 @@ enable_systemd() {
     return 0
 }
 
+# nvm's installer, pinned: raising the version means updating both lines.
+NVM_VERSION="v0.40.8"
+NVM_SHA256="48a0eee9a60e07422dce0eb5774754c83889570ca1ee2566c516acbe8af03a9e"
+
+# Download $1 to file $2 completely before anything uses it - a dropped
+# connection must never leave half a script running or half a key installed.
+fetch() {
+    curl -fsSL --retry 3 --retry-delay 2 -o "$2" "$1"
+}
+
+# True if file $1 has the SHA-256 $2.
+sha256_ok() {
+    printf '%s  %s\n' "$2" "$1" | sha256sum -c --status -
+}
+
+install_nvm() {
+    local tmp rc=0
+    tmp=$(mktemp)
+    if ! fetch "https://raw.githubusercontent.com/nvm-sh/nvm/$NVM_VERSION/install.sh" "$tmp"; then
+        echo "ERROR: could not download the nvm installer. Check the internet connection and run this again." >&2
+        rc=1
+    elif ! sha256_ok "$tmp" "$NVM_SHA256"; then
+        echo "ERROR: the nvm installer is not the file this script expects (checksum differs) - not running it." >&2
+        rc=1
+    else
+        bash "$tmp" || rc=1
+    fi
+    rm -f "$tmp"
+    return "$rc"
+}
+
+# Which Docker apt repository fits this distro: prints "ubuntu <codename>" or
+# "debian <codename>", or nothing for the others (Kali and so on).
+# shellcheck disable=SC2120  # the optional file argument is for the tests
+docker_repo() {
+    # shellcheck disable=SC1090
+    ( . "${1:-/etc/os-release}"
+      case "${ID:-}" in
+          ubuntu) echo "ubuntu ${UBUNTU_CODENAME:-${VERSION_CODENAME:-}}" ;;
+          debian) [ -z "${VERSION_CODENAME:-}" ] || echo "debian $VERSION_CODENAME" ;;
+      esac )
+}
+
+# Docker's documented apt repository install (docs.docker.com/engine/install),
+# so updates come with apt. Where Docker has no repository, the distro's own
+# docker.io package is used.
+install_docker() {
+    local repo os codename tmp code=404
+    # shellcheck disable=SC2119
+    repo=$(docker_repo)
+    os=${repo%% *}; codename=${repo#* }
+    if [ -n "$repo" ]; then
+        code=$(curl -sSL --retry 3 --retry-delay 2 -o /dev/null -w '%{http_code}' "https://download.docker.com/linux/$os/dists/$codename/Release" || true)
+    fi
+    if [ "$code" = 200 ]; then
+        tmp=$(mktemp)
+        if ! fetch "https://download.docker.com/linux/$os/gpg" "$tmp"; then
+            rm -f "$tmp"
+            echo "ERROR: could not download Docker's signing key." >&2
+            return 1
+        fi
+        $SUDO install -m 0755 -d /etc/apt/keyrings
+        $SUDO install -m 0644 "$tmp" /etc/apt/keyrings/docker.asc
+        rm -f "$tmp"
+        printf 'Types: deb\nURIs: https://download.docker.com/linux/%s\nSuites: %s\nComponents: stable\nArchitectures: %s\nSigned-By: /etc/apt/keyrings/docker.asc\n' \
+            "$os" "$codename" "$(dpkg --print-architecture)" | $SUDO tee /etc/apt/sources.list.d/docker.sources >/dev/null
+        $SUDO apt-get update -y
+        $SUDO env DEBIAN_FRONTEND=noninteractive apt-get install -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
+    elif [ "$code" != 404 ]; then
+        # No answer is not "no repository": do not quietly install another version.
+        echo "ERROR: could not reach download.docker.com. Check the internet connection and run this again." >&2
+        return 1
+    else
+        echo "Docker has no package repository for this distro - using its own docker.io package."
+        $SUDO env DEBIAN_FRONTEND=noninteractive apt-get install -y docker.io
+    fi
+}
+
 main() {
     echo "============================================"
     echo " Dev tools setup (inside WSL)"
@@ -67,9 +145,10 @@ main() {
     sudo -E apt-get install -y curl git ca-certificates gnupg build-essential
 
     # ---- Node.js via nvm ----
-    if [ ! -d "$HOME/.nvm" ]; then
+    # The file, not the folder: an install that broke off leaves the folder.
+    if [ ! -s "$HOME/.nvm/nvm.sh" ]; then
         echo "--- Installing nvm ---"
-        curl -fsSL --retry 3 --retry-delay 2 https://raw.githubusercontent.com/nvm-sh/nvm/v0.40.8/install.sh | bash
+        install_nvm
     fi
     export NVM_DIR="$HOME/.nvm"
     # nvm.sh is not written for `set -u`; relax it while nvm runs.
@@ -91,7 +170,7 @@ main() {
     local docker_group_added=0
     if ! command -v docker >/dev/null 2>&1; then
         echo "--- Installing Docker ---"
-        curl -fsSL --retry 3 --retry-delay 2 https://get.docker.com | sudo sh
+        install_docker
     fi
     # Checked separately from the install so a re-run after a half-finished
     # first run still adds the group.
@@ -110,10 +189,12 @@ main() {
     # ---- GitHub CLI ----
     if ! command -v gh >/dev/null 2>&1; then
         echo "--- Installing GitHub CLI ---"
-        sudo mkdir -p -m 755 /etc/apt/keyrings
-        curl -fsSL --retry 3 --retry-delay 2 https://cli.github.com/packages/githubcli-archive-keyring.gpg \
-            | sudo tee /etc/apt/keyrings/githubcli-archive-keyring.gpg >/dev/null
-        sudo chmod go+r /etc/apt/keyrings/githubcli-archive-keyring.gpg
+        local ghkey
+        ghkey=$(mktemp)
+        fetch https://cli.github.com/packages/githubcli-archive-keyring.gpg "$ghkey"
+        sudo install -m 0755 -d /etc/apt/keyrings
+        sudo install -m 0644 "$ghkey" /etc/apt/keyrings/githubcli-archive-keyring.gpg
+        rm -f "$ghkey"
         echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/githubcli-archive-keyring.gpg] https://cli.github.com/packages stable main" \
             | sudo tee /etc/apt/sources.list.d/github-cli.list >/dev/null
         sudo -E apt-get update -y
