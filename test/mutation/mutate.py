@@ -257,7 +257,7 @@ SELFCHECK = [
  ("summary hides failures", "+ $script:warned + ' warnings, ' + $script:failed + ' failed')\nif ($script:failed -gt 0)", "+ $script:warned + ' warnings, ' + $script:passed + ' failed')\nif ($script:failed -gt 0)"),
  ("failed checks still exit 0", "if ($script:failed -gt 0) { exit 1 }", "if ($false) { exit 1 }"),
  ("no-answer path does not stop", "    Write-Output (\"SELFCHECK|\" + $script:passed + ' passed, ' + $script:warned + ' warnings, ' + $script:failed + ' failed')\n    exit 1", "    Write-Output (\"SELFCHECK|\" + $script:passed + ' passed, ' + $script:warned + ' warnings, ' + $script:failed + ' failed')"),
- ("docker hello-world skipped", "$r = Run @('-d', $Distro, '-u', $User, '--', 'docker', 'run', '--rm', 'hello-world')", "$r = @{ Code = 0; Out = '' }"),
+ ("docker hello-world skipped", "$r = Run @('-d', $Distro, '-u', $User, '--', 'timeout', '180', 'docker', 'run', '--rm', 'hello-world')", "$r = @{ Code = 0; Out = '' }"),
 ]
 
 MANAGE = [
