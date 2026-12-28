@@ -252,7 +252,7 @@ SELFCHECK = [
  ("no systemd warned about without Docker", "elseif ($Tools -eq 'yes') { Show 'WARN' 'systemd is not", "else { Show 'WARN' 'systemd is not"),
  ("systemd running not recognised", "$r.Out -ceq 'running'", "$r.Out -ceq 'no-such-state'"),
  ("degraded ignored", "elseif ($r.Out -ceq 'degraded') {", "elseif ($false) {"),
- ("/tools no still checks tools", "if ($Tools -eq 'yes') {", "if ($true) {"),
+ ("/tools no still checks tools", "\nif ($Tools -eq 'yes') {", "\nif ($true) {"),
  ("missing tool is only a warning", "else { Show 'FAIL' \"$name is missing or does not start\" }", "else { Show 'WARN' \"$name is missing or does not start\" }"),
  ("docker run failure is a failure", "else { Show 'WARN' 'Docker is installed", "else { Show 'FAIL' 'Docker is installed"),
  ("warnings counted as failures", "        'WARN' { $script:warned++ }", "        'WARN' { $script:failed++ }"),
