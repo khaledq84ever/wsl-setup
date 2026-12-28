@@ -488,7 +488,7 @@ def main():
                  "WSL_SETUP_REBOOT_KEYS": "HKCU:\\" + fake_key}
         for name, pending, want, unwanted in (
                 ("reboot", True, "Windows needs a restart to finish enabling WSL.", "did not become ready"),
-                ("notready", False, "Ubuntu 24.04 LTS did not become ready after 5 minutes.", "Windows needs a restart")):
+                ("notready", False, "Ubuntu 24.04 LTS did not become ready in time.", "Windows needs a restart")):
             print(f"=== WIN E2E 5-{name}: installed distro never answers, restart pending={pending} ===", flush=True)
             if pending:
                 winreg.CloseKey(winreg.CreateKey(winreg.HKEY_CURRENT_USER, fake_key))
@@ -558,7 +558,9 @@ def main():
         print("=== WIN E2E 5-resume-exact: the RunOnce command line itself -> resumes, entry removed ===", flush=True)
         before = failed
         if v:
-            # Ready now (the restart "happened"); answer n, then exit.
+            # Ready now (the restart "happened"): finish the setup. This is the
+            # one scenario that starts in another folder, as RunOnce does, so
+            # it fails if the .bat does not cd to its own (cp ./setup-user.sh).
             json.dump({"installed": ["Ubuntu-24.04"], "online": "utf16"}, open(os.path.join(st, "state.json"), "w"))
             env = dict(os.environ)
             env.update({"E2E_STATE": st, "E2E_PYTHON": sys.executable, "E2E_FAKE": FAKE, "E2E_BASH": bash,
@@ -568,15 +570,17 @@ def main():
             # In a real console, like after a sign-in: with piped input the
             # PowerShell helpers eat the answers and the menu never ends.
             con = Console(v[0], os.environ["SystemRoot"], env)
-            err = con.drive([["Continue setting up Ubuntu-24.04 now? [y/n]: ", "n"],
-                             [MENU, "0"], ["Done.", None], [KEY, ""]])
+            err = con.drive([["Continue setting up Ubuntu-24.04 now? [y/n]: ", "y"],
+                             [USER, "dev"], [PWD1, PW], [PWD2, PW], [SUDOQ, ""]] + finish)
             exact = con.text()
             check(err is None, f"driver: {err}: {exact[-1500:]!r}")
             check("Continuing the setup after the restart." in exact, f"did not resume: {exact[-1500:]!r}")
             check("Continue setting up Ubuntu-24.04 now? [y/n]:" in exact, "resume question missing")
             check("These files are missing" not in exact, "the .bat did not find its own folder")
             check(runonce_value() is None, "the RunOnce entry was not removed at start")
-            check(installs(st) == ["Ubuntu-24.04"], "resumed run installed something after n")
+            check(installs(st) == ["Ubuntu-24.04"], "resumed run installed the distro again")
+            check(read(os.path.join(st, "root-Ubuntu-24.04", "etc", "sudoers.d", "dev")).strip() == "dev ALL=(ALL) NOPASSWD:ALL",
+                  "the account was not set up when started from another folder")
         else:
             bad("no RunOnce entry to run")
         drop_runonce()

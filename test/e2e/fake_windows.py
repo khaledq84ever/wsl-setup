@@ -422,6 +422,10 @@ def fake_powershell(argv, env, stdin_lines):
     for k, v in env.items():
         if k.upper() not in ("PATH", "HOME", "TEMP", "TMP", "PWD") and not k.startswith("="):
             child[k] = v
+    with Locked() as s:   # "ps_crash": this helper dies without printing a result
+        crash = s.get("ps_crash")
+    if crash and crash in joined:
+        return b"", b"fake: the script crashed\n", 1
     if "manage.ps1" in joined:   # no registry here: hand it the fake's distros
         with Locked() as s:
             rows = "".join(f"{n}|2||{'default' if n == s['default'] else ''}\n" for n in s["installed"])

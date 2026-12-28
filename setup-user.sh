@@ -44,8 +44,18 @@ u=$(printf '%s' "$USER_B64" | base64 -d)
 p=$(printf '%s' "$PASS_B64" | base64 -d)
 
 # --- account ---
-# Create the user only if missing (idempotent re-run).
-id -u "$u" >/dev/null 2>&1 || useradd -m -s /bin/bash "$u"
+# Create the user only if missing (idempotent re-run). An existing name must
+# be a person's account: giving root, daemon or www-data a password, sudo and
+# the default login would break or expose the distro. People start at 1000;
+# 65534 is nobody.
+if uid=$(id -u "$u" 2>/dev/null); then
+    if [ "$uid" -lt 1000 ] || [ "$uid" -eq 65534 ]; then
+        echo "ERROR: \"$u\" is a system account of this distro - choose another username. Nothing was changed." >&2
+        exit 1
+    fi
+else
+    useradd -m -s /bin/bash "$u"
+fi
 # Set/refresh the password from stdin - never on the command line.
 printf '%s:%s\n' "$u" "$p" | chpasswd
 # Add to the admin group. Debian/Ubuntu use 'sudo'; Fedora/Arch/openSUSE use

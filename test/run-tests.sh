@@ -54,7 +54,7 @@ chmod +x "$STUB/chpasswd"
 # `id -u <user>` decides create-vs-skip. Default: user missing (exit 1).
 cat > "$STUB/id" <<'EOF'
 #!/bin/sh
-[ "${TEST_USER_EXISTS:-0}" = "1" ] && exit 0
+[ "${TEST_USER_EXISTS:-0}" = "1" ] && { echo "${TEST_UID:-1000}"; exit 0; }
 exit 1
 EOF
 chmod +x "$STUB/id"
@@ -268,6 +268,14 @@ for i in $(seq 1 "$ITER"); do
     if [ "$(cat "$wd/sudoers.d/$u")" = "$u ALL=(ALL) ALL" ] && [ "$(stat -c '%a' "$wd/sudoers.d/$u")" = "440" ]; then ok; else bad "way5c#$i: password mode sudoers wrong"; fi
     chmod u+w "$wd/sudoers.d/$u"   # root may overwrite a 0440 file; the harness is not root
     run_setup_user "$wd" "$u" >/dev/null 2>&1; check_common "$wd" "$u" "way5c#$i"
+done
+
+echo "=== WAY 5d: system accounts are refused, nothing changed ==="
+for id in 0 33 999 65534; do
+    wd="$WORKROOT/w5d_$id"; mkdir -p "$wd"
+    if TEST_USER_EXISTS=1 TEST_UID=$id run_setup_user "$wd" daemon >"$wd/out" 2>&1; then bad "way5d#$id: accepted"; else ok; fi
+    if grep -q 'is a system account' "$wd/out"; then ok; else bad "way5d#$id: no reason given"; fi
+    if [ -e "$wd/chpasswd.in" ] || [ -e "$wd/useradd.log" ] || [ -e "$wd/usermod.log" ] || [ -e "$wd/wsl.conf" ] || [ -n "$(ls -A "$wd/sudoers.d")" ]; then bad "way5d#$id: something was changed"; else ok; fi
 done
 
 echo "=== WAY 6: admin group - sudo, else wheel, else carry on, ${ITER}x ==="
