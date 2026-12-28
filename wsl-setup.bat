@@ -1213,6 +1213,10 @@ if errorlevel 1 (
     set "AUTOREASON=/auto needs /user ^<name^>: lowercase letters, digits, - or _, starting with a letter or _."
     goto AUTOFAIL
 )
+if "!AUTO_USER!"=="root" (
+    set "AUTOREASON=/user root: root already exists in every distro. Pick a new username."
+    goto AUTOFAIL
+)
 
 set "selectedName=!AUTO_DISTRO!"
 set "selectedFriendly=!AUTO_DISTRO!"

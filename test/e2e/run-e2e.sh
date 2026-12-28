@@ -585,6 +585,15 @@ if [ "${SKIPPED:-0}" != 1 ]; then
 fi
 end_scenario
 
+echo "=== E2E 12-auto-root: /user root -> refused before anything is installed ==="
+E2E_ARGS="/auto Ubuntu-24.04 /user root" WSL_SETUP_PASS_B64="$PW_B64" \
+run_scenario "auto-root" '{"installed":[],"online":"utf16"}' "[]"
+if [ "${SKIPPED:-0}" != 1 ]; then
+    has 'root already exists in every distro'
+    [ -z "$(calls installs)" ] && ok || bad "installed [$(calls installs)]"
+fi
+end_scenario
+
 echo "=== E2E 12-auto-nocheck: selfcheck.ps1 crashes -> an error, never 'every check passed' ==="
 E2E_ARGS="/auto Debian /user dev /tools no" WSL_SETUP_PASS_B64="$PW_B64" \
 run_scenario "auto-nocheck" '{"installed":["Debian"],"online":"utf16","ps_crash":"selfcheck.ps1"}' "[]"
