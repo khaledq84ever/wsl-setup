@@ -562,7 +562,7 @@ run_scenario "sudo-password" '{"installed":["Debian"],"online":"utf16"}' "[
   [$MENU, \"1\"], [$MENU, \"2\"], [$USER, \"dev\"], [\"@PASSWORD\", $PWJ], [$SUDOQ, \"x\"], [$SUDOQ, \"2\"],
   [\"Registration complete.\", null], [$KEY, \"\"], [\"[y/n]: \", \"n\"], [$MENU, \"0\"], [\"Done.\", null], [$KEY, \"\"]]"
 if [ "${SKIPPED:-0}" != 1 ]; then
-    [ "$(cat "$ST/root-Debian/etc/sudoers.d/dev" 2>/dev/null)" = "dev ALL=(ALL) ALL" ] && ok || bad "sudoers got [$(cat "$ST/root-Debian/etc/sudoers.d/dev" 2>/dev/null)]"
+    [ "$(cat "$ST/root-Debian/etc/sudoers.d/dev" 2>/dev/null)" = 'Defaults:dev !targetpw'$'\n''dev ALL=(ALL) ALL' ] && ok || bad "sudoers got [$(cat "$ST/root-Debian/etc/sudoers.d/dev" 2>/dev/null)]"
     [ "$(calls leak)" = "ok" ] && ok || bad "credential forwarding: $(calls leak)"
 fi
 end_scenario
@@ -573,7 +573,7 @@ run_scenario "auto-sudo" '{"installed":["Debian"],"online":"utf16","sudo_needs_p
 if [ "${SKIPPED:-0}" != 1 ]; then
     has '[OK] sudo asks for the password, as chosen'
     has 'Automatic setup finished and every check passed.'
-    [ "$(cat "$ST/root-Debian/etc/sudoers.d/dev" 2>/dev/null)" = "dev ALL=(ALL) ALL" ] && ok || bad "sudoers got [$(cat "$ST/root-Debian/etc/sudoers.d/dev" 2>/dev/null)]"
+    [ "$(cat "$ST/root-Debian/etc/sudoers.d/dev" 2>/dev/null)" = 'Defaults:dev !targetpw'$'\n''dev ALL=(ALL) ALL' ] && ok || bad "sudoers got [$(cat "$ST/root-Debian/etc/sudoers.d/dev" 2>/dev/null)]"
 fi
 end_scenario
 

@@ -71,7 +71,9 @@ usermod -aG sudo "$u" 2>/dev/null || usermod -aG wheel "$u" 2>/dev/null || true
 # we get here, so it contains no sudoers- or sed-special characters.
 mkdir -p "$SUDOERS_DIR"
 if [ "${SUDO_MODE:-nopasswd}" = password ]; then
-    printf '%s ALL=(ALL) ALL\n' "$u" > "$SUDOERS_DIR/$u"
+    # openSUSE and SUSE ask for root's password by default (targetpw), and a WSL
+    # distro has none: sudo could never be used.
+    printf 'Defaults:%s !targetpw\n%s ALL=(ALL) ALL\n' "$u" "$u" > "$SUDOERS_DIR/$u"
 else
     printf '%s ALL=(ALL) NOPASSWD:ALL\n' "$u" > "$SUDOERS_DIR/$u"
 fi

@@ -265,7 +265,7 @@ echo "=== WAY 5c: SUDO_MODE=password, and switching back, ${ITER}x ==="
 for i in $(seq 1 "$ITER"); do
     wd="$WORKROOT/w5c_$i"; mkdir -p "$wd"; u=$(pick_user "$i")
     SUDO_MODE=password run_setup_user "$wd" "$u" >/dev/null 2>&1
-    if [ "$(cat "$wd/sudoers.d/$u")" = "$u ALL=(ALL) ALL" ] && [ "$(stat -c '%a' "$wd/sudoers.d/$u")" = "440" ]; then ok; else bad "way5c#$i: password mode sudoers wrong"; fi
+    if [ "$(cat "$wd/sudoers.d/$u")" = "Defaults:$u !targetpw"$'\n'"$u ALL=(ALL) ALL" ] && [ "$(stat -c '%a' "$wd/sudoers.d/$u")" = "440" ]; then ok; else bad "way5c#$i: password mode sudoers wrong"; fi
     chmod u+w "$wd/sudoers.d/$u"   # root may overwrite a 0440 file; the harness is not root
     run_setup_user "$wd" "$u" >/dev/null 2>&1; check_common "$wd" "$u" "way5c#$i"
 done

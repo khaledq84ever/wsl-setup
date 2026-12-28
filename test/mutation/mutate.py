@@ -142,6 +142,7 @@ USER = [
  ("sudoers.d not created", "mkdir -p \"$SUDOERS_DIR\"\n", ""),
  ("sudo still asks for a password", "ALL=(ALL) NOPASSWD:ALL\\n'", "ALL=(ALL) ALL\\n'"),
  ("password mode ignored", "= password ]; then", "= never ]; then"),
+ ("openSUSE: root's password asked for", "!targetpw", "targetpw"),
  ("sudoers file world-readable", "chmod 0440", "chmod 0644"),
  ("sudo not installed with apt-get", "DEBIAN_FRONTEND=noninteractive apt-get install -y sudo; }", "true; }"),
  ("sudo not installed with dnf", "dnf install -y sudo ||", "true ||"),
