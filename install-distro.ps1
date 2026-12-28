@@ -19,7 +19,9 @@ shipped file it can be tested directly, and the distro names arrive as
 parameters, not spliced into PowerShell source (a friendly name with an
 apostrophe used to break the generated script).
 
--WslExe / -PollMs / -AppsDir and WSL_SETUP_LXSS_FILE (lines of name|..., instead
+A download that fails with a temporary network error is tried again, twice.
+
+-WslExe / -PollMs / -AppsDir / -RetrySec and WSL_SETUP_LXSS_FILE (lines of name|..., instead
 of the registry) exist for the test harness; wsl-setup.bat uses the defaults.
 #>
 param(
@@ -27,6 +29,7 @@ param(
     [string]$Friendly = $Distro,
     [string]$WslExe = 'wsl.exe',
     [int]$PollMs = 300,
+    [double]$RetrySec = 5,
     [string]$AppsDir = "$env:LOCALAPPDATA\Microsoft\WindowsApps"
 )
 $ErrorActionPreference = 'Stop'
@@ -39,6 +42,10 @@ $Legacy = @{
     'OracleLinux_9_5'              = '3810OracleAmericaInc.OracleLinux9.5_dm28ctvqnhe9g'
     'SUSE-Linux-Enterprise-15-SP6' = '46932SUSE.SUSELinuxEnterprise15SP6_022rs5jcyhyac'
 }
+
+# wsl.exe's codes for network errors that often pass by themselves (hex: HTTP
+# 408, 429, 500, 504). list-distros.ps1 has the same line.
+$Transient = 'HTTP_E_STATUS_(BAD_GATEWAY|SERVICE_UNAVAIL)|WININET_E_(TIMEOUT|CANNOT_CONNECT|NAME_NOT_RESOLVED|CONNECTION_ABORTED|CONNECTION_RESET|INVALID_SERVER_RESPONSE)|0x801901(98|ad|f4|f8)'
 
 function Test-Registered {
     if ($env:WSL_SETUP_LXSS_FILE) {
@@ -68,8 +75,9 @@ $outLog = Join-Path $tmp "wsl_setup_install_$PID.log"
 $errLog = Join-Path $tmp "wsl_setup_install_${PID}_err.log"
 
 # Runs one program with a progress bar and returns its exit code. What it wrote
-# is shown only if it failed.
-function Invoke-Step([string]$Exe, [string[]]$Arguments, [string]$Activity) {
+# is shown only if it failed. -Retries: how often a temporary network error may
+# start it again (wsl.exe deletes an incomplete download itself).
+function Invoke-Step([string]$Exe, [string[]]$Arguments, [string]$Activity, [int]$Retries = 0) {
     try {
         $proc = Start-Process -FilePath $Exe -PassThru -NoNewWindow -ArgumentList $Arguments `
             -RedirectStandardOutput $outLog -RedirectStandardError $errLog
@@ -105,6 +113,11 @@ function Invoke-Step([string]$Exe, [string[]]$Arguments, [string]$Activity) {
     if ($null -eq $code) { $code = 1 }   # never report an unknown result as success
     if ($code -ne 0) {
         $details = ((Read-WslLog $outLog) + "`n" + (Read-WslLog $errLog)).Trim()
+        if ($Retries -gt 0 -and $details -match $Transient) {
+            Write-Host "  Network problem ($($Matches[0])) - trying again in $RetrySec seconds ..."
+            Start-Sleep -Milliseconds ([int]($RetrySec * 1000))
+            return Invoke-Step $Exe $Arguments $Activity ($Retries - 1)
+        }
         if ($details) { Write-Host $details }
     }
     return $code
@@ -125,7 +138,7 @@ function Register-Legacy {
     return $code
 }
 
-$code = Invoke-Step $WslExe @('--install', '-d', $Distro, '--no-launch', '--web-download') "Downloading $Friendly"
+$code = Invoke-Step $WslExe @('--install', '-d', $Distro, '--no-launch', '--web-download') "Downloading $Friendly" 2
 if ($code -eq 4) { $code = 1 }   # 4 is this script's own "restart first"
 if ($code -eq 0 -and -not (Test-Registered)) {
     # A legacy package without its folder: wsl.exe has not installed it yet

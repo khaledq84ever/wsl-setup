@@ -126,6 +126,7 @@ def register_lxss(name):
     k = winreg.CreateKey(winreg.HKEY_CURRENT_USER, LXSS + "\\{" + str(uuid.uuid4()) + "}")
     winreg.SetValueEx(k, "DistributionName", 0, winreg.REG_SZ, name)
     winreg.SetValueEx(k, "E2EFake", 0, winreg.REG_DWORD, 1)
+    winreg.SetValueEx(k, "RunOOBE", 0, winreg.REG_DWORD, 1)   # as WSL does for Ubuntu
     winreg.CloseKey(k)
 
 
@@ -405,6 +406,11 @@ def fake_powershell(argv, env, stdin_lines):
     # Things pwsh on Linux cannot answer like Windows would:
     if "OSVersion.Version.Build" in joined:
         return b"19045\r\n", b"", 0
+    if "RunOOBE" in joined:   # the first-run mark; no registry here, so only record the call
+        n = next((v for k, v in env.items() if k.upper() == "WSL_SETUP_DISTRO"), "")
+        with open(os.path.join(STATE, "calls.jsonl"), "a") as f:
+            f.write(json.dumps({"argv": ["FIRSTRUN", n], "forwarded": []}) + "\n")
+        return b"", b"", 0
     if "\\Lxss" in joined:  # "is this distro registered?" registry lookup
         n = next((v for k, v in env.items() if k.upper() == "WSL_SETUP_DISTRO"), "")
         with Locked() as s:

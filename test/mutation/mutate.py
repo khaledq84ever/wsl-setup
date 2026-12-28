@@ -50,6 +50,9 @@ WAIT = [
 ]
 
 INSTALL = [
+ ("download never tried again", "\"Downloading $Friendly\" 2", "\"Downloading $Friendly\""),
+ ("every error tried again", "$Retries -gt 0 -and $details -match $Transient", "$Retries -gt 0"),
+ ("one try too many", "\"Downloading $Friendly\" 2", "\"Downloading $Friendly\" 3"),
  ("--web-download dropped", "'--no-launch', '--web-download')", "'--no-launch')"),
  ("--no-launch dropped", "'-d', $Distro, '--no-launch', ", "'-d', $Distro, "),
  ("missing distro reported as installed", "    } else {\n        $code = 4\n", "    } else {\n        $code = 0\n"),
@@ -75,6 +78,8 @@ INSTALL = [
 ]
 
 LIST = [
+ ("list never tried again", "$try -ge 3", "$try -ge 1"),
+ ("list tried again after any error", " -or $text -notmatch $Transient", ""),
  ("one space is enough for a row (prose becomes distros)", "[A-Za-z0-9._-]*)\\s{2,}(\\S.*)$'", "[A-Za-z0-9._-]*)\\s{1,}(\\S.*)$'"),
  ("column header not skipped", "            if ($name -cnotmatch '[a-z]') { continue }   # the column header\n", ""),
  ("every all-caps name skipped, not just the header", "            $first = $false\n", ""),

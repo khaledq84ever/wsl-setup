@@ -106,7 +106,21 @@ def pre_register(name):
     k = winreg.CreateKey(winreg.HKEY_CURRENT_USER, LXSS + "\\{" + str(uuid.uuid4()) + "}")
     winreg.SetValueEx(k, "DistributionName", 0, winreg.REG_SZ, name)
     winreg.SetValueEx(k, "E2EFake", 0, winreg.REG_DWORD, 1)
+    winreg.SetValueEx(k, "RunOOBE", 0, winreg.REG_DWORD, 1)
     winreg.CloseKey(k)
+
+
+def run_oobe():
+    """{distro: RunOOBE} of the fake registrations: 1 = its own first-run script is still due."""
+    got = {}
+    with winreg.OpenKey(winreg.HKEY_CURRENT_USER, LXSS) as k:
+        for i in range(winreg.QueryInfoKey(k)[0]):
+            with winreg.OpenKey(k, winreg.EnumKey(k, i)) as sk:
+                try:
+                    got[winreg.QueryValueEx(sk, "DistributionName")[0]] = winreg.QueryValueEx(sk, "RunOOBE")[0]
+                except OSError:
+                    pass
+    return got
 
 
 class Console:
@@ -631,6 +645,7 @@ def main():
         check(read(os.path.join(st, "root-Ubuntu", "chpasswd.log")).strip("\n") == "dev:" + PW, "account not set up")
         check("[OK] User \"dev\" is registered in Ubuntu." in out, "account was not confirmed")
         check("[OK] node answers" in out, "dev tools not checked")
+        check(run_oobe() == {"Ubuntu": 0}, f"first-run marks {run_oobe()}")
         check("Setup finished and every check passed." in out, "no success line")
         check(leak(st) == "ok", "credential forwarding: " + leak(st))
         if failed > before: shown.append(st)
