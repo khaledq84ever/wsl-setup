@@ -14,7 +14,55 @@ set "RESUME_ASKED="
 set "RESUME_DISTRO="
 if /i "%~1"=="/resume" set "RESUME_ASKED=1"
 if defined RESUME_ASKED set "RESUME_DISTRO=%~2"
+
+REM  Command-line options, all read here with delayed expansion off:
+REM    /auto <Distro>       unattended setup, then run the self-check
+REM    /user <name>         the Linux account (required by /auto)
+REM    /tools yes^|no       install the dev tools (default yes in /auto)
+REM    /no-restart-prompt   /auto: never offer or schedule a restart
+REM    /list                print the live distro list and exit
+REM    /help                print this help and exit
+REM    /menu                skip one-click and show the classic menu
+REM  No options at all means one-click (see :ONECLICKSTART). Values are
+REM  validated before use; anything unrecognized starts the menus.
+set "AUTO_MODE="
+set "AUTO_DISTRO="
+set "AUTO_USER="
+set "AUTO_TOOLS=yes"
+set "AUTO_NORESTART="
+set "LIST_ONLY="
+set "HELP_ONLY="
+set "MENU_ONLY="
+set "ONECLICK="
+set "ONECLICK_FINISH="
+:PARSEARGS
+if "%~1"=="" goto ARGSEND
+if /i "%~1"=="/list" set "LIST_ONLY=1"
+if /i "%~1"=="/help" set "HELP_ONLY=1"
+if /i "%~1"=="/menu" set "MENU_ONLY=1"
+if /i "%~1"=="/no-restart-prompt" set "AUTO_NORESTART=1"
+if /i "%~1"=="/auto" (
+    set "AUTO_MODE=1"
+    set "AUTO_DISTRO=%~2"
+    shift
+)
+if /i "%~1"=="/user" (
+    set "AUTO_USER=%~2"
+    shift
+)
+if /i "%~1"=="/tools" (
+    set "AUTO_TOOLS=%~2"
+    shift
+)
+shift
+goto PARSEARGS
+:ARGSEND
 setlocal EnableDelayedExpansion
+REM  No options at all -> one-click. /menu (or 0 / ? at a prompt) brings back
+REM  the classic menu; /auto, /list and /help keep their own modes.
+if not defined RESUME_ASKED if not defined AUTO_MODE if not defined LIST_ONLY if not defined HELP_ONLY if not defined MENU_ONLY set "ONECLICK=1"
+REM  The self-check runs with the tools question answered for this run.
+set "SELFCHECK_TOOLS=yes"
 title WSL Setup
 
 REM =====================================================================
@@ -43,6 +91,53 @@ set "CLR_YELLOW=%ESC%[93m"
 set "CLR_RED=%ESC%[91m"
 set "CLR_BOLD=%ESC%[1m"
 
+REM --- Read-only options: no Administrator rights needed -----------------
+if defined HELP_ONLY (
+    echo Usage: wsl-setup.bat [options]
+    echo.
+    echo   No options             one-click: recommended distro, account, dev
+    echo                         tools, then verify it all
+    echo   /menu                  the classic menu ^(install, start, diagnostics^)
+    echo   /list                  print every distro "wsl --list --online" offers
+    echo   /auto ^<Distro^>         unattended: install, create the account, dev
+    echo                         tools, then verify it all and report
+    echo   /user ^<name^>           Linux account for /auto ^(required^)
+    echo   /tools yes^|no          install Node, Docker and GitHub CLI ^(default yes^)
+    echo   /no-restart-prompt     /auto: report a needed restart, never schedule one
+    echo   /resume ^<Distro^>       continue after a restart ^(used by the tool itself^)
+    echo.
+    echo Exit codes for /auto: 0 all checks passed, 3 passed with warnings,
+    echo                        2 a Windows restart is needed, 1 something failed.
+    exit /b 0
+)
+if defined LIST_ONLY (
+    if not exist "!SELF_DIR!list-distros.ps1" (
+        echo %CLR_RED%[ERROR]%CLR_RESET% list-distros.ps1 is missing next to wsl-setup.bat.
+        echo         Download the whole repo, not just the .bat.
+        exit /b 1
+    )
+    echo.
+    echo   Distros "wsl --list --online" offers:
+    echo.
+    set "listCount=0"
+    for /f "usebackq tokens=1,2,3 delims=|" %%D in (`powershell -NoProfile -ExecutionPolicy Bypass -File "!SELF_DIR!list-distros.ps1" -MarkInstalled`) do (
+        set /a listCount+=1
+        if "%%F"=="installed" (
+            echo   %%D   %%E   [installed]
+        ) else (
+            echo   %%D   %%E
+        )
+    )
+    if "!listCount!"=="0" (
+        echo.
+        echo %CLR_YELLOW%[WARN]%CLR_RESET% Could not read the live list. Check the internet
+        echo         connection and run /list again.
+        exit /b 1
+    )
+    echo.
+    exit /b 0
+)
+
 REM --- Self-elevate to Administrator ---
 REM  fltmc only succeeds elevated and, unlike `net session`, does not depend on
 REM  the Server service - with that service stopped, `net session` always
@@ -59,7 +154,12 @@ if not "%errorlevel%"=="0" (
     REM  copy says the name is missing.
     set "WSL_SETUP_RESUME_ASKED=!RESUME_ASKED!"
     set "WSL_SETUP_RESUME_DISTRO=!RESUME_DISTRO!"
-    powershell -NoProfile -Command "try { $a = @(); if ($env:WSL_SETUP_RESUME_ASKED) { $a += '/resume'; if ($env:WSL_SETUP_RESUME_DISTRO -cmatch '^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$') { $a += $env:WSL_SETUP_RESUME_DISTRO } }; $p = @{ FilePath = $env:WSL_SETUP_SELF; Verb = 'RunAs'; ErrorAction = 'Stop' }; if ($a.Count) { $p.ArgumentList = $a }; Start-Process @p } catch { exit 1 }"
+    set "WSL_SETUP_MENU=!MENU_ONLY!"
+    REM  /auto goes along with all its options (RunOnce uses it too). The
+    REM  snippet reads the AUTO_ variables set above and passes on only plain
+    REM  values: a bad name is left out and a bad /tools becomes "invalid", so
+    REM  the elevated copy stops with its usual message.
+    powershell -NoProfile -Command "try { $a = @(); if ($env:WSL_SETUP_RESUME_ASKED) { $a += '/resume'; if ($env:WSL_SETUP_RESUME_DISTRO -cmatch '^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$') { $a += $env:WSL_SETUP_RESUME_DISTRO } }; if ($env:WSL_SETUP_MENU) { $a += '/menu' }; if ($env:AUTO_MODE) { $a += '/auto'; if ($env:AUTO_DISTRO -cmatch '^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$') { $a += $env:AUTO_DISTRO }; if ($env:AUTO_USER -cmatch '^[a-z_][a-z0-9_-]{0,31}$') { $a += '/user', $env:AUTO_USER }; $a += '/tools'; if ($env:AUTO_TOOLS -in 'yes', 'no') { $a += $env:AUTO_TOOLS } else { $a += 'invalid' }; if ($env:AUTO_NORESTART) { $a += '/no-restart-prompt' } }; $p = @{ FilePath = $env:WSL_SETUP_SELF; Verb = 'RunAs'; ErrorAction = 'Stop' }; if ($a.Count) { $p.ArgumentList = $a }; Start-Process @p } catch { exit 1 }"
     if errorlevel 1 (
         echo.
         echo %CLR_RED%[ERROR]%CLR_RESET% Administrator rights were not granted - nothing was changed.
@@ -101,7 +201,7 @@ REM --- The helper files must sit next to this script. Check them all up
 REM     front, so a partial download fails here with a clear list instead of
 REM     halfway through an install.
 set "missing="
-for %%F in (setup-user.sh list-distros.ps1 install-distro.ps1 wait-distro.ps1 wsl-status.ps1 diag.ps1 preflight.ps1 resume.ps1 start.bat) do (
+for %%F in (setup-user.sh list-distros.ps1 install-distro.ps1 wait-distro.ps1 wsl-status.ps1 diag.ps1 preflight.ps1 resume.ps1 selfcheck.ps1 start.bat) do (
     if not exist "!SELF_DIR!%%F" set "missing=!missing! %%F"
 )
 if defined missing (
@@ -118,6 +218,32 @@ REM     was cancelled with shutdown /a would otherwise open the tool again
 REM     at some later sign-in).
 powershell -NoProfile -ExecutionPolicy Bypass -File "!SELF_DIR!resume.ps1" -Action Clear >nul 2>&1
 if defined RESUME_ASKED goto RESUME
+if defined AUTO_MODE goto AUTOSTART
+if defined ONECLICK goto ONECLICKSTART
+goto MENUFRESH
+
+REM --- One-click (no arguments): the whole setup with two typed answers ----
+REM  The recommended distro is the first one the list offers (Ubuntu in
+REM  Microsoft's list), preselected, so pressing Enter is a complete choice.
+REM  0 or ? still reaches the classic menu. Everything else - account,
+REM  install, wait, dev tools, self-check - is the same engine the menu and
+REM  /auto use; there is no second install path to drift.
+:ONECLICKSTART
+call :WSLSTATUS
+cls
+echo %CLR_CYAN%=========================================================%CLR_RESET%
+echo                 %CLR_BOLD%%CLR_CYAN%WSL AUTO SETUP%CLR_RESET%
+echo %CLR_CYAN%=========================================================%CLR_RESET%
+echo.
+if "!WSLSTATE!"=="OK" echo   %CLR_GREEN%[OK]%CLR_RESET% !WSLSTATUS!
+if "!WSLSTATE!"=="INFO" echo   %CLR_YELLOW%[INFO]%CLR_RESET% !WSLSTATUS!
+echo.
+echo   This takes a Windows PC from nothing to a working WSL dev box:
+echo   a Linux distro, your account, and the usual dev tools. You type
+echo   only a username and a password.
+echo.
+call :FETCHLIST
+goto SHOWMENU
 
 REM --- Is WSL itself installed? (separate from any distro) ---
 REM  A failed install attempt comes back here rather than to :MENU: it may
@@ -160,6 +286,22 @@ echo.
 echo %CLR_RED%[ERROR]%CLR_RESET% "!choice!" is not a valid option.
 echo.
 pause
+goto MENU
+
+REM --- Leaving one-click (0 / ? / q at its distro prompt): the classic menu
+REM     stays classic from here on.
+:MENUCLEAR
+set "ONECLICK="
+goto MENU
+
+REM  Cancelled at the one-click summary: nothing was installed, so drop the
+REM  credentials and the one-click mode.
+:ONECLICKCANCEL
+call :CLEARCREDS
+set "wslUser="
+set "ONECLICK="
+echo.
+echo   Nothing was installed.
 goto MENU
 
 REM --- Menu entry "Start WSL": the shipped start.bat opens the default
@@ -205,10 +347,11 @@ REM  decodes the raw bytes, copes with any intro length or language, and
 REM  prints NAME^|FRIENDLY lines. If it finds nothing, it shows what wsl.exe
 REM  said on stderr, which for /f does not capture.
 set "DISTROCOUNT=0"
-for /f "usebackq tokens=1,* delims=|" %%D in (`powershell -NoProfile -ExecutionPolicy Bypass -File "!SELF_DIR!list-distros.ps1"`) do (
+for /f "usebackq tokens=1,2,3 delims=|" %%D in (`powershell -NoProfile -ExecutionPolicy Bypass -File "!SELF_DIR!list-distros.ps1" -MarkInstalled`) do (
     set /a DISTROCOUNT+=1
     set "DISTRONAME_!DISTROCOUNT!=%%D"
     set "DISTROFRIENDLY_!DISTROCOUNT!=%%E"
+    set "DISTROINSTALLED_!DISTROCOUNT!=%%F"
 )
 
 REM  The live list can legitimately fail (no internet/DNS, or wsl.exe not
@@ -221,15 +364,26 @@ REM  could read them.
 if "!DISTROCOUNT!"=="0" (
     echo.
     echo %CLR_YELLOW%[WARN]%CLR_RESET% Could not read the live distro list from 'wsl.exe --list --online'.
-    echo         Falling back to a fixed menu - this doesn't need the
-    echo         online list and works even with no network access yet.
+    echo         Using the list Microsoft published when this tool was built
+    echo         ^([offline list, cached 2026-11-23]^) - it needs no network.
     echo.
+    set "fallbackCount=0"
+    for /f "usebackq tokens=1,2,3 delims=|" %%D in (`powershell -NoProfile -ExecutionPolicy Bypass -File "!SELF_DIR!list-distros.ps1" -Fallback -MarkInstalled`) do (
+        set /a fallbackCount+=1
+        set "DISTRONAME_!fallbackCount!=%%D"
+        set "DISTROFRIENDLY_!fallbackCount!=%%E"
+        set "DISTROINSTALLED_!fallbackCount!=%%F"
+    )
+    set "DISTROCOUNT=!fallbackCount!"
+    if not defined AUTO_MODE if not defined ONECLICK pause
+)
+REM  If even the shipped catalog cannot be read (a broken download), keep one
+REM  known-good entry rather than a menu with nothing to choose.
+if "!DISTROCOUNT!"=="0" (
     set "DISTRONAME_1=Ubuntu"
     set "DISTROFRIENDLY_1=Ubuntu - latest LTS"
-    set "DISTRONAME_2=Debian"
-    set "DISTROFRIENDLY_2=Debian"
-    set "DISTROCOUNT=2"
-    pause
+    set "DISTROCOUNT=1"
+    if not defined AUTO_MODE if not defined ONECLICK pause
 )
 exit /b
 
@@ -242,18 +396,36 @@ echo.
 if "!WSLSTATE!"=="OK" echo   %CLR_GREEN%[OK]%CLR_RESET% !WSLSTATUS!
 if "!WSLSTATE!"=="INFO" echo   %CLR_YELLOW%[INFO]%CLR_RESET% !WSLSTATUS!
 echo.
-echo   Choose a distro to install:
+if defined ONECLICK (
+    echo   Recommended: 1.  !DISTROFRIENDLY_1!
+    echo.
+    echo   Press Enter to accept it, type another number, or 0 for the
+    echo   classic menu.
+) else (
+    echo   Choose a distro to install:
+)
 echo.
 for /l %%i in (1,1,!DISTROCOUNT!) do (
-    echo   %%i.  !DISTROFRIENDLY_%%i!
+    if "!DISTROINSTALLED_%%i!"=="installed" (
+        echo   %%i.  !DISTROFRIENDLY_%%i!   [installed]
+    ) else (
+        echo   %%i.  !DISTROFRIENDLY_%%i!
+    )
 )
 echo   0.  Back
 echo.
 
 set "choice="
-set /p choice="Choose an option: "
+if defined ONECLICK (
+    set /p choice="Install which distro [1]: "
+    if "!choice!"=="" set "choice=1"
+) else (
+    set /p choice="Choose an option: "
+)
 
-if "!choice!"=="0" goto MENU
+if "!choice!"=="0" goto MENUCLEAR
+if "!choice!"=="?" goto MENUCLEAR
+if /i "!choice!"=="q" goto MENUCLEAR
 
 REM  Validated without percent-expanding the choice into a parsed line: a typed
 REM  "1&something" would otherwise run as a command in this elevated window.
@@ -306,8 +478,23 @@ if "!alreadyInstalled!"=="1" (
     powershell -NoProfile -ExecutionPolicy Bypass -File "!SELF_DIR!preflight.ps1"
     set "preResult=!errorlevel!"
 )
+if "!alreadyInstalled!"=="0" if "!preResult!"=="4" if defined ONECLICK goto ONECLICKRESTART
 if "!alreadyInstalled!"=="0" if "!preResult!"=="4" goto PREFLIGHTRESTART
+if "!alreadyInstalled!"=="0" if "!preResult!"=="3" if defined ONECLICK goto ACCOUNT
 if "!alreadyInstalled!"=="0" if "!preResult!"=="3" goto PREFLIGHTWARN
+goto ACCOUNT
+
+REM  One-click: preflight printed its own explanation; a warning never stops
+REM  the flow and asks nothing. A restart that is already due gets a short
+REM  countdown instead of a y/n question - any key continues now, Ctrl+C
+REM  cancels. (The install then reports the restart itself if it needs one.)
+:ONECLICKRESTART
+set "countdown=!WSL_SETUP_COUNTDOWN!"
+if not defined countdown set "countdown=10"
+echo.
+echo   Continuing in !countdown! seconds. Press any key to continue now,
+echo   or Ctrl+C to cancel.
+timeout /t !countdown! >nul
 goto ACCOUNT
 
 REM  Exit 4: Virtual Machine Platform was just turned on and Windows has not
@@ -334,6 +521,7 @@ echo.
 :ASKUSER
 set "wslUser="
 set /p wslUser="  New Linux username: "
+if "!wslUser!"=="?" goto MENUCLEAR
 if "!wslUser!"=="" (
     echo %CLR_RED%[ERROR]%CLR_RESET% Username cannot be empty.
     goto ASKUSER
@@ -386,6 +574,21 @@ if "!PASS_B64!"=="" (
     echo %CLR_RED%[ERROR]%CLR_RESET% Could not read the password via PowerShell.
     pause
     goto MENU
+)
+
+REM  One-click: everything is decided now, so show one summary line and ask a
+REM  single question that defaults to yes. The dev tools are installed without
+REM  a second question further down.
+if defined ONECLICK (
+    echo.
+    echo %CLR_CYAN%=========================================================%CLR_RESET%
+    echo   Installing !selectedFriendly! with dev tools for user "!wslUser!"
+    echo %CLR_CYAN%=========================================================%CLR_RESET%
+    echo.
+    set "startNow="
+    set /p startNow="Press Enter to start, or type n to cancel: "
+    if /i "!startNow!"=="n" goto ONECLICKCANCEL
+    if "!startNow!"=="?" goto ONECLICKCANCEL
 )
 
 echo.
@@ -444,10 +647,30 @@ echo         this tool again and pick the same option - it will pick up
 echo         where it left off.
 echo         For help, choose 3 in the main menu: it saves a report you can send.
 call :CLEARCREDS
+if defined AUTO_MODE goto AUTORESTART
 call :OFFERRESTART
 if "!errorlevel!"=="0" goto RESTARTING
 pause
 goto MENUFRESH
+
+REM  /auto and a restart is needed: with /no-restart-prompt only say so (exit
+REM  2, the caller restarts and runs the same command again). Otherwise write
+REM  the RunOnce entry and restart, so the same command continues by itself.
+:AUTORESTART
+if defined AUTO_NORESTART (
+    echo.
+    echo Restart Windows, then run the same /auto command again. It picks up
+    echo where it left off. Nothing was changed by this run.
+    exit /b 2
+)
+echo.
+echo Scheduling the restart; the same /auto command continues automatically
+echo after the next sign-in.
+call :SCHEDULERESTART
+if "!errorlevel!"=="0" exit /b 2
+echo %CLR_RED%[ERROR]%CLR_RESET% Could not schedule the restart -
+echo         restart Windows yourself, then run the same command again.
+exit /b 1
 
 REM  resume.ps1 has written the RunOnce entry and scheduled the restart, and
 REM  said so. Nothing is left to do here.
@@ -512,6 +735,10 @@ wsl.exe -d !selectedName! -u root -- rm -f "!TMPSCRIPT!" >nul 2>&1
 if not "!userScriptResult!"=="0" (
     echo %CLR_RED%[ERROR]%CLR_RESET% Creating the Linux user failed inside !selectedFriendly!. See output above.
     echo         For help, choose 3 in the main menu: it saves a report you can send.
+    if defined AUTO_MODE (
+        set "AUTOREASON=Creating the Linux user failed inside !selectedFriendly!."
+        goto AUTOFAIL
+    )
     set "wslUser="
     pause
     goto MENU
@@ -544,6 +771,10 @@ if "!verifyOk!"=="1" (
 ) else (
     echo %CLR_YELLOW%[WARN]%CLR_RESET% Could not confirm user "!wslUser!". Check manually with:
     echo        wsl -d !selectedName! cat /etc/passwd
+    if defined AUTO_MODE (
+        set "AUTOREASON=Could not confirm user !wslUser! in !selectedFriendly!."
+        goto AUTOFAIL
+    )
     pause
     goto ASKAGAIN
 )
@@ -570,7 +801,16 @@ if /i "!cleanCheck!"=="!wslUser!" (
     echo        Check with: wsl --status  and  wsl -l -v
 )
 
+REM  The self-check needs the account name after the prompts are done.
+set "SETUP_USER=!wslUser!"
 set "wslUser="
+REM  From here on the install is done: finish the one-click promises (dev
+REM  tools and self-check) under a separate flag, and drop one-click mode so
+REM  any later menu or retry is an ordinary classic run.
+if defined ONECLICK (
+    set "ONECLICK_FINISH=1"
+    set "ONECLICK="
+)
 
 REM --- Show what WSL itself now reports, so the result is visible, not
 REM     just claimed: WSL version/default distro, then every distro with its
@@ -594,6 +834,21 @@ echo   to any file, log, or disk - only used in memory to create
 echo   the account, then cleared.
 echo %CLR_GREEN%=========================================================%CLR_RESET%
 echo.
+if defined AUTO_MODE goto AUTODEVTOOLS
+REM  One-click: the dev tools were part of the promise on the summary line, so
+REM  install them without asking again. Missing script: skip them, and tell the
+REM  self-check not to expect them.
+if defined ONECLICK_FINISH (
+    if not exist "!SELF_DIR!setup-dev-tools.sh" (
+        echo %CLR_YELLOW%[WARN]%CLR_RESET% setup-dev-tools.sh is missing next to wsl-setup.bat -
+        echo        dev tools were skipped. Download the whole repo to install them.
+        set "SELFCHECK_TOOLS=no"
+        goto ONECLICKSELFCHECK
+    )
+    echo.
+    echo Installing dev tools ^(Node, Docker, GitHub CLI^) inside !selectedFriendly! ...
+    goto RUNDEVTOOLS
+)
 pause
 
 REM --- Optional: run setup-dev-tools.sh inside the new distro ---
@@ -606,6 +861,19 @@ echo.
 set "devChoice="
 set /p devChoice="Install dev tools now inside !selectedFriendly! - Node, Docker, GitHub CLI? [y/n]: "
 if /i not "!devChoice!"=="y" goto ASKAGAIN
+goto RUNDEVTOOLS
+
+REM  /auto: the dev tools are installed unless /tools no was given.
+:AUTODEVTOOLS
+if /i not "!AUTO_TOOLS!"=="yes" goto AUTOSELFCHECK
+if not exist "!SELF_DIR!setup-dev-tools.sh" (
+    echo %CLR_YELLOW%[WARN]%CLR_RESET% setup-dev-tools.sh is missing next to wsl-setup.bat -
+    echo        dev tools were skipped. Download the whole repo to install them.
+    set "AUTOWARN=1"
+    goto AUTOSELFCHECK
+)
+
+:RUNDEVTOOLS
 echo.
 echo Running setup-dev-tools.sh inside !selectedFriendly! ...
 REM  Copy it by its plain name (see the cd at the top) into a private temp file
@@ -625,10 +893,14 @@ wsl.exe -d !selectedName! -- rm -f "!DEVTMP!" >nul 2>&1
 if not "!devResult!"=="0" (
     echo %CLR_YELLOW%[WARN]%CLR_RESET% Dev-tools setup reported an error above. You can re-run it
     echo        anytime inside WSL with: bash setup-dev-tools.sh
+    REM  Do not let the self-check then report the same problem as a failure.
+    if defined ONECLICK_FINISH set "SELFCHECK_TOOLS=no"
 ) else (
     echo %CLR_GREEN%[OK]%CLR_RESET% Dev-tools setup finished.
 )
 echo.
+if defined AUTO_MODE goto AUTOSELFCHECK
+if defined ONECLICK_FINISH goto ONECLICKSELFCHECK
 pause
 goto ASKAGAIN
 
@@ -638,6 +910,14 @@ echo        were NOT installed. Your WSL account itself is set up fine. To insta
 echo        them later, run inside WSL: bash setup-dev-tools.sh
 if defined DEVTMP wsl.exe -d !selectedName! -- rm -f "!DEVTMP!" >nul 2>&1
 echo.
+if defined AUTO_MODE (
+    set "AUTOWARN=1"
+    goto AUTOSELFCHECK
+)
+if defined ONECLICK_FINISH (
+    set "SELFCHECK_TOOLS=no"
+    goto ONECLICKSELFCHECK
+)
 pause
 
 :ASKAGAIN
@@ -733,6 +1013,184 @@ echo.
 pause
 goto SHOWMENU
 
+REM --- /auto: unattended install, account, dev tools, then the self-check ---
+REM  Never pauses and asks nothing except the Linux password (unless
+REM  WSL_SETUP_PASS_B64 is set, for CI). Exit codes: 0 every check passed,
+REM  3 passed with warnings, 2 Windows must restart first, 1 something failed.
+:AUTOSTART
+set "AUTOWARN="
+set "SELFCHECK_TOOLS=!AUTO_TOOLS!"
+call :WSLSTATUS
+echo.
+echo %CLR_CYAN%=========================================================%CLR_RESET%
+echo   Automatic setup: !AUTO_DISTRO!
+echo %CLR_CYAN%=========================================================%CLR_RESET%
+if "!WSLSTATE!"=="OK" echo   %CLR_GREEN%[OK]%CLR_RESET% !WSLSTATUS!
+if "!WSLSTATE!"=="INFO" echo   %CLR_YELLOW%[INFO]%CLR_RESET% !WSLSTATUS!
+echo.
+set "CHK_VAL=!AUTO_DISTRO!"
+set "CHK_RE=^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$"
+call :MATCHRE
+if errorlevel 1 (
+    set "AUTOREASON=/auto needs a distro name, for example: wsl-setup.bat /auto Ubuntu-24.04 /user dev"
+    goto AUTOFAIL
+)
+if /i not "!AUTO_TOOLS!"=="yes" if /i not "!AUTO_TOOLS!"=="no" (
+    set "AUTOREASON=/tools must be yes or no."
+    goto AUTOFAIL
+)
+set "CHK_VAL=!AUTO_USER!"
+set "CHK_RE=^[a-z_][a-z0-9_-]{0,31}$"
+call :MATCHRE
+if errorlevel 1 (
+    set "AUTOREASON=/auto needs /user ^<name^>: lowercase letters, digits, - or _, starting with a letter or _."
+    goto AUTOFAIL
+)
+
+set "selectedName=!AUTO_DISTRO!"
+set "selectedFriendly=!AUTO_DISTRO!"
+call :ISINSTALLED
+if "!alreadyInstalled!"=="1" (
+    echo !selectedName! is already installed - skipping install.
+    goto AUTODISTROFOUND
+)
+
+REM  Not installed: the name must be one the live list offers (the list is
+REM  also what supplies the friendly name and the real spelling). A goto loop,
+REM  like :RESUMEFIND - Wine's cmd cannot expand !DISTRONAME_%%i! in for /l.
+call :FETCHLIST
+set "autoIdx=0"
+set "autoFound="
+:AUTOFIND
+set /a autoIdx+=1
+if !autoIdx! GTR !DISTROCOUNT! goto AUTOFINDEND
+if /i not "!DISTRONAME_%autoIdx%!"=="!AUTO_DISTRO!" goto AUTOFIND
+set "autoFound=1"
+set "selectedName=!DISTRONAME_%autoIdx%!"
+set "selectedFriendly=!DISTROFRIENDLY_%autoIdx%!"
+goto AUTOFINDEND
+:AUTOFINDEND
+if not defined autoFound (
+    set "AUTOREASON=!AUTO_DISTRO! is not offered by wsl --list --online. Run wsl-setup.bat /list to see the names."
+    goto AUTOFAIL
+)
+
+REM  Can this PC run WSL 2? Never blocking: a warning only makes the run
+REM  finish with exit code 3 after everything else has passed.
+echo Selected: !selectedFriendly! ^(!selectedName!^)
+powershell -NoProfile -ExecutionPolicy Bypass -File "!SELF_DIR!preflight.ps1"
+set "preResult=!errorlevel!"
+if "!preResult!"=="4" goto AUTOPREFLIGHTRESTART
+if "!preResult!"=="3" set "AUTOWARN=1"
+
+:AUTODISTROFOUND
+set "PASS_B64=!WSL_SETUP_PASS_B64!"
+if not defined PASS_B64 (
+    echo   Auto mode: type the Linux password for "!AUTO_USER!" ^(asked once,
+    echo   never saved^).
+    for /f "usebackq delims=" %%p in (`powershell -NoProfile -Command "$a = Read-Host -AsSecureString '  New Linux password'; $p = [Net.NetworkCredential]::new('', $a).Password; if ($p.Length -eq 0) { 'ERR:EMPTY' } else { [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($p)) }"`) do set "PASS_B64=%%p"
+)
+if "!PASS_B64!"=="ERR:EMPTY" (
+    set "AUTOREASON=The Linux password cannot be empty."
+    goto AUTOFAIL
+)
+if not defined PASS_B64 (
+    set "AUTOREASON=Could not read the Linux password. Set WSL_SETUP_PASS_B64 for unattended runs."
+    goto AUTOFAIL
+)
+set "wslUser=!AUTO_USER!"
+
+if "!alreadyInstalled!"=="0" (
+    echo Installing !selectedFriendly! ...
+    powershell -NoProfile -ExecutionPolicy Bypass -File "!SELF_DIR!install-distro.ps1" -Distro "!selectedName!" -Friendly "!selectedFriendly!"
+    if not "!errorlevel!"=="0" (
+        set "AUTOREASON=wsl.exe --install failed for !selectedName!."
+        goto AUTOFAIL
+    )
+)
+echo Waiting for !selectedFriendly! to finish initializing ...
+powershell -NoProfile -ExecutionPolicy Bypass -File "!SELF_DIR!wait-distro.ps1" -Distro "!selectedName!"
+set "waitResult=!errorlevel!"
+if "!waitResult!"=="2" goto AUTORESTART
+if not "!waitResult!"=="0" (
+    set "AUTOREASON=!selectedFriendly! did not become ready in time."
+    goto AUTOFAIL
+)
+goto READY
+
+:AUTOPREFLIGHTRESTART
+if defined AUTO_NORESTART (
+    echo.
+    echo Virtual Machine Platform waits for a restart. Restart Windows, then
+    echo run the same /auto command again.
+    exit /b 2
+)
+echo.
+echo Virtual Machine Platform waits for a restart; scheduling it now. The
+echo same /auto command continues automatically after the next sign-in.
+call :SCHEDULERESTART
+if "!errorlevel!"=="0" exit /b 2
+echo %CLR_RED%[ERROR]%CLR_RESET% Could not schedule the restart -
+echo         restart Windows yourself, then run the same command again.
+exit /b 1
+
+REM --- Self-check, shared by /auto and one-click ------------------------
+REM  selfcheck.ps1 prints KIND^|message lines. The one-click run uses the same
+REM  helper as /auto (and the same account name), so the two cannot drift.
+:ONECLICKSELFCHECK
+call :SHOWSELFCHECK
+echo.
+if defined checkFailed (
+    echo %CLR_YELLOW%[WARN]%CLR_RESET% The self-check found problems - see [FAIL] above.
+    echo        Your distro and account are set up; choose 3 in the main menu
+    echo        to save a report if you need help.
+) else (
+    echo %CLR_GREEN%[OK]%CLR_RESET% Setup finished and every check passed.
+)
+goto ASKAGAIN
+
+:AUTOSELFCHECK
+call :SHOWSELFCHECK
+if defined checkFailed (
+    echo.
+    echo %CLR_RED%[ERROR]%CLR_RESET% The self-check found problems - see [FAIL] above.
+    echo         Run wsl-setup.bat without /auto and choose 3 to save a report.
+    exit /b 1
+)
+if defined AUTOWARN (
+    echo.
+    echo %CLR_YELLOW%[WARN]%CLR_RESET% Every check passed, with the warnings above.
+    exit /b 3
+)
+echo.
+echo %CLR_GREEN%[OK]%CLR_RESET% Automatic setup finished and every check passed.
+exit /b 0
+
+:SHOWSELFCHECK
+echo.
+echo %CLR_CYAN%=========================================================%CLR_RESET%
+echo   Verifying the setup
+echo %CLR_CYAN%=========================================================%CLR_RESET%
+set "checkFailed="
+for /f "usebackq tokens=1,* delims=|" %%A in (`powershell -NoProfile -ExecutionPolicy Bypass -File "!SELF_DIR!selfcheck.ps1" -Distro "!selectedName!" -User "!SETUP_USER!" -Tools "!SELFCHECK_TOOLS!"`) do (
+    if /i "%%A"=="PASS" echo   %CLR_GREEN%[OK]%CLR_RESET% %%B
+    if /i "%%A"=="WARN" echo   %CLR_YELLOW%[WARN]%CLR_RESET% %%B
+    if /i "%%A"=="FAIL" (
+        echo   %CLR_RED%[FAIL]%CLR_RESET% %%B
+        set "checkFailed=1"
+    )
+    if /i "%%A"=="SELFCHECK" echo   %%B
+)
+exit /b
+
+:AUTOFAIL
+echo.
+echo %CLR_RED%[ERROR]%CLR_RESET% !AUTOREASON!
+echo         Run wsl-setup.bat /list to see distro names, or run it without
+echo         /auto and choose 3 in the menu to save a diagnostics report.
+call :CLEARCREDS
+exit /b 1
+
 REM --- Offer to restart Windows now and continue automatically ---
 REM  For selectedName. Exit 0 = the restart is scheduled (resume.ps1 said so
 REM  itself); 1 = declined or it did not work (resume.ps1 said why).
@@ -750,6 +1208,20 @@ if /i not "!rs!"=="y" goto OFFERASK
 set "WSL_SETUP_SELF=!SELF_PATH!"
 set "WSL_SETUP_RESUME_DISTRO=!selectedName!"
 powershell -NoProfile -ExecutionPolicy Bypass -File "!SELF_DIR!resume.ps1" -Action Restart
+if "!errorlevel!"=="0" exit /b 0
+exit /b 1
+
+REM --- /auto: same entry, but "/auto <Distro> /user <name> ..." ---------
+REM  The account name was validated before this point, and the tools answer
+REM  is yes or no, so the extra arguments are plain letters, digits, - _ /.
+REM  They follow the distro name directly, so they start with a space
+REM  (resume.ps1 refuses them otherwise).
+:SCHEDULERESTART
+set "WSL_SETUP_SELF=!SELF_PATH!"
+set "WSL_SETUP_RESUME_DISTRO=!selectedName!"
+set "WSL_SETUP_RESUME_MODE=Auto"
+set "WSL_SETUP_RESUME_ARGS= /user !AUTO_USER! /tools !AUTO_TOOLS!"
+powershell -NoProfile -ExecutionPolicy Bypass -File "!SELF_DIR!resume.ps1" -Action Restart -Mode Auto
 if "!errorlevel!"=="0" exit /b 0
 exit /b 1
 
@@ -771,6 +1243,10 @@ echo         shares, copy the folder to C:\ and run it from there.
 echo         For help, choose 3 in the main menu: it saves a report you can send.
 if defined TMPSCRIPT wsl.exe -d !selectedName! -u root -- rm -f "!TMPSCRIPT!" >nul 2>&1
 call :CLEARCREDS
+if defined AUTO_MODE (
+    set "AUTOREASON=Could not copy setup-user.sh into !selectedFriendly! - no account was created."
+    goto AUTOFAIL
+)
 set "wslUser="
 pause
 goto MENU

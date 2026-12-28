@@ -173,6 +173,12 @@ def fake_wsl(argv, env):
             d, names = s["default"], list(s["installed"])
         rows = "".join(f"{'*' if n == d else ' '} {n:<20}Stopped         2\r\n" for n in names)
         return out("  NAME                  STATE           VERSION\r\n" + rows)
+    if argv in (["-l", "-q"], ["--list", "--quiet"]):
+        # Older wsl.exe prints UTF-16 here too. list-distros.ps1 marks the
+        # rows that this list contains.
+        with Locked() as s:
+            names = list(s["installed"])
+        return ("".join(n + "\r\n" for n in names)).encode("utf-16-le"), b"", 0
     if argv and argv[0] == "--install":
         name = argv[argv.index("-d") + 1]
         # "install_fail" in the state: the download fails, with wsl.exe's
@@ -280,6 +286,37 @@ def fake_wsl(argv, env):
         except OSError:
             pass
         return out("")
+    # --- selfcheck.ps1's checks -------------------------------------------
+    if cmd[:2] == ["id", "-u"] and len(cmd) == 3:
+        want = cmd[2]
+        if want == "root" or want in users(root):
+            return out("1000\n")
+        return err(f"id: '{want}': no such user\n", 1)
+    if cmd[:2] == ["sudo", "-n"]:
+        with Locked() as s:
+            if s.get("sudo_needs_password"):
+                return err("sudo: a password is required\n", 1)
+        return out("")
+    if cmd[:2] == ["systemctl", "is-system-running"]:
+        with Locked() as s:
+            state = s.get("systemd", "running")
+        if state == "fail":
+            return err("System has not been booted with systemd\n", 1)
+        return out(state + "\n")
+    if cmd[:1] == ["bash"] and len(cmd) == 3 and cmd[1] == "-lc":
+        with Locked() as s:
+            missing = list(s.get("tools_missing", []))
+        for tool in ("node", "docker", "gh"):
+            if tool in cmd[2]:
+                if tool in missing:
+                    return err(f"{tool}: command not found\n", 127)
+                return out(tool + " version 1.0\n")
+        return out("\n")
+    if cmd[:1] == ["docker"]:
+        with Locked() as s:
+            if s.get("docker_broken"):
+                return err("Cannot connect to the Docker daemon\n", 1)
+        return out("hello\n")
     if cmd[:1] == ["bash"] and len(cmd) == 2 and cmd[1].startswith("/tmp/wsl_setup_devtools."):
         # Don't really install Node/Docker/gh. Prove the plumbing instead: the
         # script that arrived (after cp/sed) must be byte-identical

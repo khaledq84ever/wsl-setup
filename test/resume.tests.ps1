@@ -120,6 +120,31 @@ if ($r.Code -eq 0 -and $r.Out.Trim() -eq '') { Ok } else { Bad "Show with no ent
 $r = Invoke-Script $res @('-Action', 'Nonsense')
 if ($r.Code -ne 0) { Ok } else { Bad "unknown action accepted" }
 
+Write-Host '=== RESUME: /auto mode and extra arguments ==='
+function Run-Auto([string]$mode, [string]$extra, [string]$distro) {
+    Remove-Item -LiteralPath $store -ErrorAction SilentlyContinue
+    Set-Content -LiteralPath "$tmp/sd-rc" -Value 0 -NoNewline
+    Remove-Item -LiteralPath $sdLog -ErrorAction SilentlyContinue
+    $env:WSL_SETUP_SELF = 'C:\a\wsl-setup.bat'; $env:WSL_SETUP_RESUME_DISTRO = $distro
+    $env:WSL_SETUP_RUNONCE_FILE = $store; $env:WSL_SETUP_SHUTDOWN_EXE = $fakeSd
+    $env:WSL_SETUP_RESUME_MODE = $mode; $env:WSL_SETUP_RESUME_ARGS = $extra
+    try { Invoke-Script $res @('-Action', 'Restart') }
+    finally { Remove-Item Env:WSL_SETUP_SELF, Env:WSL_SETUP_RESUME_DISTRO, Env:WSL_SETUP_RUNONCE_FILE, Env:WSL_SETUP_SHUTDOWN_EXE, Env:WSL_SETUP_RESUME_MODE, Env:WSL_SETUP_RESUME_ARGS -ErrorAction SilentlyContinue }
+}
+$r = Run-Auto 'Auto' ' /user dev /tools no' 'Debian'
+if ($r.Code -eq 0) { Ok } else { Bad "auto: exit $($r.Code) [$($r.Out)$($r.Err)]" }
+$wantAuto = '"' + $cmdExe + '" /c ""C:\a\wsl-setup.bat" /auto Debian /user dev /tools no"'
+if ((Entry) -ceq $wantAuto) { Ok } else { Bad "auto entry [$(Entry)], want [$wantAuto]" }
+if ($r.Out.Contains('it continues with Debian.')) { Ok } else { Bad "auto message [$($r.Out)]" }
+$r = Run-Auto 'Resume' '' 'Debian'
+if ((Entry) -ceq (Want-Cmd 'C:\a\wsl-setup.bat' 'Debian')) { Ok } else { Bad "resume default entry [$(Entry)]" }
+$r = Run-Auto 'Auto' ' /user dev & calc' 'Debian'
+if ($r.Code -eq 1 -and $null -eq (Entry) -and ($r.Out + $r.Err).Contains('characters Windows would change')) { Ok } else { Bad "bad extra args: exit $($r.Code), entry [$(Entry)]" }
+$r = Run-Auto 'Auto' ' /user dev;calc' 'Debian'
+if ($r.Code -eq 1 -and $null -eq (Entry)) { Ok } else { Bad "semicolon extra args accepted" }
+$r = Run-Auto 'Auto' (' /user ' + ('a' * 300)) 'Debian'
+if ($r.Code -eq 1 -and ($r.Out + $r.Err).Contains('too long')) { Ok } else { Bad "too-long extra args: exit $($r.Code)" }
+
 if ($onWindows) {
     Write-Host '=== RESUME: real registry (test key, then the real RunOnce key) ==='
     $key = 'HKCU:\Software\wsl-setup-tests\RunOnce'

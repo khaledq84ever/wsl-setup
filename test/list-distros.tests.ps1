@@ -108,6 +108,50 @@ $r = Invoke-Lister @('-WslExe', $hang, '-TimeoutSec', '2')
 $sw.Stop()
 if ($r.Code -eq 2 -and $sw.Elapsed.TotalSeconds -lt 15) { Ok } else { Bad "hang: exit $($r.Code) after $([int]$sw.Elapsed.TotalSeconds)s" }
 
+Write-Host '=== LIST-DISTROS: full offline catalog (fixture) ==='
+# The cached catalog exists for the no-network case. It is captured from
+# `wsl --list --online`; the fixture is that capture, so this test fails if
+# the catalog and the fixture ever disagree.
+$fixture = Join-Path $PSScriptRoot 'fixtures/wsl-list-online.txt'
+$ftext = [IO.File]::ReadAllText($fixture)
+$frows = @()
+$first = $true
+foreach ($raw in ($ftext -split "`r?`n")) {
+    $m = [regex]::Match($raw.TrimEnd(), '^\s*([A-Za-z0-9][A-Za-z0-9._-]*)\s{2,}(\S.*)$')
+    if (-not $m.Success) { continue }
+    $n = $m.Groups[1].Value
+    if ($first) {
+        $first = $false
+        if ($n -cnotmatch '[a-z]') { continue }   # the column header
+    }
+    $fr = ($m.Groups[2].Value -replace '[!^|%"]', '').Trim()
+    if (-not $fr) { $fr = $n }
+    $frows += "$n|$fr"
+}
+$r = Invoke-Lister @('-Fallback')
+if ($r.Code -eq 0 -and ($r.Rows -join "`n") -ceq ($frows -join "`n")) { Ok }
+else { Bad "fallback catalog differs from the fixture`n    got: $($r.Rows -join ' / ')`n   want: $($frows -join ' / ')" }
+$fnames = @($r.Rows | ForEach-Object { ($_ -split '\|')[0] })
+if ($fnames.Count -ge 20) { Ok } else { Bad "fallback catalog has only $($fnames.Count) entries" }
+if (($fnames | Sort-Object -Unique).Count -eq $fnames.Count) { Ok } else { Bad 'fallback catalog has duplicate names' }
+if ($r.Out -notmatch '[^\x00-\x7F]') { Ok } else { Bad 'fallback catalog is not ASCII' }
+
+Write-Host '=== LIST-DISTROS: installed marks ==='
+# The third field marks a distro `wsl --list --quiet` reports. The fake
+# answers --list --online from the file and --list --quiet from its own
+# list, like two different wsl.exe calls.
+$fakeInst = New-Fake 'fake-wsl-installed' 'if [ "$1" = "--list" ]; then printf "Debian\r\nubuntu-24.04\r\n"; else cat "$1"; fi'
+$f = Write-Case 'marks' $table "`r`n" 'utf16'
+$r = Invoke-Lister @('-WslExe', $fakeInst, '-WslArgs', $f, '-MarkInstalled')
+$marked = @($r.Rows | Where-Object { $_ -like '*|installed' })
+if ($r.Code -eq 0 -and ($marked -join "`n") -ceq "Debian|Debian GNU/Linux|installed`nUbuntu-24.04|Ubuntu 24.04 LTS|installed") { Ok }
+else { Bad "installed marks wrong (case-insensitive match): $($r.Rows -join ' / ')" }
+# A lookup failure is not an error: the list still prints, with no marks.
+$fakeNo = New-Fake 'fake-wsl-noinstalled' 'if [ "$1" = "--list" ]; then exit 1; fi; cat "$1"'
+$r = Invoke-Lister @('-WslExe', $fakeNo, '-WslArgs', $f, '-MarkInstalled')
+if ($r.Code -eq 0 -and -not ($r.Rows -match '\|installed')) { Ok }
+else { Bad "a failed --list --quiet changed the list: $($r.Rows -join ' / ')" }
+
 Remove-TestDir
 Write-Host "LIST-DISTROS RESULTS: $script:pass passed, $script:fail failed"
 exit ([int]($script:fail -ne 0))

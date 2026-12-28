@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """mutate.py - mutation run for the helper scripts wsl-setup.bat ships: the
-seven PowerShell helpers and the two shell scripts that run inside the distro.
+eight PowerShell helpers and the two shell scripts that run inside the distro.
 
 For each helper it plants one deliberate bug at a time (wrong exit code,
 inverted check, a dropped argument, a removed safety step ...), runs that
@@ -10,7 +10,7 @@ in the tests, not in the helper.
 
   python3 test/mutation/mutate.py                 all helpers
   python3 test/mutation/mutate.py wait install    only these (wait, install, list, status,
-                                                  diag, preflight, resume, user, devtools)
+                                                  diag, preflight, resume, selfcheck, user, devtools)
 
 PWSH=... picks the PowerShell (default pwsh); PWSH=powershell runs it on
 Windows PowerShell 5.1, as the CI "mutation" job does. Mutants marked PS51
@@ -80,6 +80,12 @@ LIST = [
  ("what wsl.exe said is not shown when there are no rows", "    [Console]::Error.WriteLine(($text -replace \"`0\", '').Trim())\n", ""),
  ("stderr of wsl.exe dropped", " + \"`n\" + (ConvertFrom-WslBytes $err.ToArray())", ""),
  ("timeout 100x longer", "$p.WaitForExit($TimeoutSec * 1000)", "$p.WaitForExit($TimeoutSec * 100000)"),
+ # The offline catalog and the installed marks also feed the one-click menu.
+ ("fallback branch disabled", "if ($Fallback) {", "if ($false) {"),
+ ("a cached catalog entry removed", "    'Ubuntu|Ubuntu',\n", ""),
+ ("installed lookup dropped", "if ($MarkInstalled) { $installed = @(Get-InstalledNames) }", "if ($false) { $installed = @(Get-InstalledNames) }"),
+ ("installed match made case-sensitive", "$installed -contains $r.Name", "$installed -ccontains $r.Name"),
+ ("every distro marked installed", "if ($installed.Count -gt 0 -and ($installed -contains $r.Name))", "if ($true)"),
 ]
 
 STATUS = [
@@ -192,8 +198,8 @@ RESUME = [
  ("relative path allowed", " -or -not ($BatPath -match '^[A-Za-z]:\\\\|^\\\\\\\\')", ""),
  ("no 260-character limit", "if ($cmd.Length -gt 260) {", "if ($false) {"),
  ("limit off by one", "if ($cmd.Length -gt 260) {", "if ($cmd.Length -ge 260) {"),
- ("outer quotes for cmd /c dropped", "'\" /c \"\"' + $BatPath + '\" /resume ' + $Distro + '\"'", "'\" /c \"' + $BatPath + '\" /resume ' + $Distro"),
- ("/resume dropped from the entry", "'\" /resume ' + $Distro", "'\" ' + $Distro"),
+ ("outer quotes for cmd /c dropped", "+ '\" /c \"\"' + $BatPath", "+ '\" /c \"' + $BatPath"),
+ ("verb dropped from the entry", "$verb + $Distro + $ExtraArgs", "$Distro + $ExtraArgs"),
  ("entry not removed when the restart fails", "if (-not $started) {\n    try { Remove-Entry } catch { }\n", "if (-not $started) {\n"),
  ("failed restart exits 0", "'yourself, then run this tool again and pick the same distro.')\n    exit 1", "'yourself, then run this tool again and pick the same distro.')\n    exit 0"),
  ("shutdown exit code ignored", "$started = ($LASTEXITCODE -eq 0)", "$started = $true"),
@@ -205,6 +211,27 @@ RESUME = [
  ("WIN: value written as ExpandString", "-PropertyType String -Force", "-PropertyType ExpandString -Force"),
  ("WIN: entry written to the wrong key", "        'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\RunOnce' }),", "        'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Run' }),"),
  ("OK message dropped", "Say '[OK]' Green @(", "$null = @("),
+ ("WIN: Auto mode writes /resume", "$verb = if ($Mode -eq 'Auto') { '/auto ' } else { '/resume ' }", "$verb = '/resume '"),
+ ("extra args dropped from the entry", "$Distro + $ExtraArgs + '\"'", "$Distro + '\"'"),
+ ("extra args not validated", "if ($ExtraArgs -and $ExtraArgs -notmatch '^( [A-Za-z0-9_./-]+)*$') {", "if ($false) {"),
+]
+
+SELFCHECK = [
+ ("distro answer not checked", "$r = Run @('-d', $Distro, '-u', 'root', '--', 'true')\nif ($r.Code -eq 0) {", "$r = Run @('-d', $Distro, '-u', 'root', '--', 'true')\nif ($true) {"),
+ ("account check not a failure", "else { Show 'FAIL' \"the account $User does not exist\" }", "else { Show 'WARN' \"the account $User does not exist\" }"),
+ ("default user not compared", "if ($r.Code -eq 0 -and $r.Out -ceq $User) {", "if ($r.Code -eq 0) {"),
+ ("sudo failure is a failure", "else { Show 'WARN' \"sudo asks for a password", "else { Show 'FAIL' \"sudo asks for a password"),
+ ("systemd running not recognised", "$r.Out -ceq 'running'", "$r.Out -ceq 'no-such-state'"),
+ ("degraded ignored", "elseif ($r.Out -ceq 'degraded') {", "elseif ($false) {"),
+ ("/tools no still checks tools", "if ($Tools -eq 'yes') {", "if ($true) {"),
+ ("missing tool is only a warning", "else { Show 'FAIL' \"$name is missing or does not start\" }", "else { Show 'WARN' \"$name is missing or does not start\" }"),
+ ("docker run failure is a failure", "else { Show 'WARN' 'Docker is installed", "else { Show 'FAIL' 'Docker is installed"),
+ ("warnings counted as failures", "        'WARN' { $script:warned++ }", "        'WARN' { $script:failed++ }"),
+ ("failures counted as passes", "        default { $script:failed++ }", "        default { $script:passed++ }"),
+ ("summary hides failures", "+ $script:warned + ' warnings, ' + $script:failed + ' failed')\nif ($script:failed -gt 0)", "+ $script:warned + ' warnings, ' + $script:passed + ' failed')\nif ($script:failed -gt 0)"),
+ ("failed checks still exit 0", "if ($script:failed -gt 0) { exit 1 }", "if ($false) { exit 1 }"),
+ ("no-answer path does not stop", "    Write-Output (\"SELFCHECK|\" + $script:passed + ' passed, ' + $script:warned + ' warnings, ' + $script:failed + ' failed')\n    exit 1", "    Write-Output (\"SELFCHECK|\" + $script:passed + ' passed, ' + $script:warned + ' warnings, ' + $script:failed + ' failed')"),
+ ("docker hello-world skipped", "$r = Run @('-d', $Distro, '-u', $User, '--', 'docker', 'run', '--rm', 'hello-world')", "$r = @{ Code = 0; Out = '' }"),
 ]
 
 TARGETS = {
@@ -215,6 +242,7 @@ TARGETS = {
     "diag":    ("diag.ps1",           "diag.tests.ps1",         DIAG),
     "preflight": ("preflight.ps1",    "preflight.tests.ps1",    PREFLIGHT),
     "resume":  ("resume.ps1",         "resume.tests.ps1",       RESUME),
+    "selfcheck": ("selfcheck.ps1",   "selfcheck.tests.ps1",    SELFCHECK),
     "user":     ("setup-user.sh",      "run-tests.sh", USER),
     "devtools": ("setup-dev-tools.sh", "run-tests.sh", DEVTOOLS),
 }

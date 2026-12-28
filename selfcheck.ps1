@@ -1,0 +1,95 @@
+<#
+selfcheck.ps1 - verify a distro that wsl-setup.bat has just set up.
+
+Prints one line per check,  KIND|message  (KIND = PASS, WARN or FAIL), then a
+last line  SELFCHECK|n passed, n warnings, n failed . wsl-setup.bat's /auto
+mode runs this and fails the whole run if any check is FAIL.
+
+Checks, in order:
+  PASS  the distro answers as root
+  PASS  the Linux account exists
+  PASS  plain "wsl" logs in as that account (the default user)
+  WARN  passwordless sudo works (a later safer-sudo mode may not grant it)
+  WARN  systemd is running (Docker's service needs it)
+  FAIL  each requested dev tool starts: node, docker, gh
+  WARN  the Docker daemon answers and can run hello-world (network/systemd)
+
+Exit codes: 0 = no FAIL, 1 = at least one FAIL.
+
+-WslExe exists for the test harness (test/selfcheck.tests.ps1); wsl-setup.bat
+uses the default. ASCII only: Windows PowerShell 5.1 reads this file.
+#>
+param(
+    [Parameter(Mandatory)] [string]$Distro,
+    [Parameter(Mandatory)] [string]$User,
+    [ValidateSet('yes', 'no')] [string]$Tools = 'yes',
+    [string]$WslExe = 'wsl.exe'
+)
+$ErrorActionPreference = 'Stop'
+
+$script:passed = 0
+$script:warned = 0
+$script:failed = 0
+
+function Show([string]$kind, [string]$message) {
+    switch ($kind) {
+        'PASS' { $script:passed++ }
+        'WARN' { $script:warned++ }
+        default { $script:failed++ }
+    }
+    Write-Output ($kind + '|' + $message)
+}
+
+# Run one wsl.exe command. Returns its exit code and output.
+function Run([string[]]$Arguments) {
+    $out = (& $WslExe @Arguments 2>$null | Out-String).Trim()
+    return @{ Code = $LASTEXITCODE; Out = $out }
+}
+
+$r = Run @('-d', $Distro, '-u', 'root', '--', 'true')
+if ($r.Code -eq 0) { Show 'PASS' "$Distro answers" }
+else {
+    Show 'FAIL' "$Distro does not answer - wsl -d $Distro"
+    # Nothing else can be checked; still print the summary line.
+    Write-Output ("SELFCHECK|" + $script:passed + ' passed, ' + $script:warned + ' warnings, ' + $script:failed + ' failed')
+    exit 1
+}
+
+$r = Run @('-d', $Distro, '-u', 'root', '--', 'id', '-u', $User)
+if ($r.Code -eq 0) { Show 'PASS' "the account $User exists" }
+else { Show 'FAIL' "the account $User does not exist" }
+
+$r = Run @('-d', $Distro, '--', 'whoami')
+if ($r.Code -eq 0 -and $r.Out -ceq $User) { Show 'PASS' "wsl opens as $User" }
+else {
+    $got = if ($r.Out) { $r.Out } else { 'nothing' }
+    Show 'WARN' "wsl opens as $got, not $User (wsl --terminate $Distro, then try again)"
+}
+
+$r = Run @('-d', $Distro, '-u', $User, '--', 'sudo', '-n', 'true')
+if ($r.Code -eq 0) { Show 'PASS' "passwordless sudo works for $User" }
+else { Show 'WARN' "sudo asks for a password (safe, just less convenient)" }
+
+$r = Run @('-d', $Distro, '-u', 'root', '--', 'systemctl', 'is-system-running')
+if ($r.Code -eq 0 -and $r.Out -ceq 'running') { Show 'PASS' 'systemd is running' }
+elseif ($r.Out -ceq 'degraded') { Show 'WARN' 'systemd is running but degraded' }
+else { Show 'WARN' 'systemd is not running (Docker may need it)' }
+
+if ($Tools -eq 'yes') {
+    foreach ($t in @(
+            @('node', 'node --version'),
+            @('docker', 'docker --version'),
+            @('gh', 'gh --version'))) {
+        $name = $t[0]
+        $r = Run @('-d', $Distro, '-u', $User, '--', 'bash', '-lc', $t[1])
+        if ($r.Code -eq 0) { Show 'PASS' "$name answers" }
+        else { Show 'FAIL' "$name is missing or does not start" }
+    }
+    $r = Run @('-d', $Distro, '-u', $User, '--', 'docker', 'run', '--rm', 'hello-world')
+    if ($r.Code -eq 0) { Show 'PASS' 'Docker can run a container' }
+    else { Show 'WARN' 'Docker is installed but cannot run a container yet (network, or systemd not up)' }
+}
+
+Write-Output ("SELFCHECK|" + $script:passed + ' passed, ' + $script:warned + ' warnings, ' + $script:failed + ' failed')
+if ($script:failed -gt 0) { exit 1 }
+exit 0

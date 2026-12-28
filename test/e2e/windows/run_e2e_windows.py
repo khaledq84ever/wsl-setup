@@ -167,7 +167,11 @@ class Console:
         return None
 
 
-def run_scenario(name, state, steps, work, bindir, bash, bat="wsl-setup.bat", args=(), extra_env=None, appdir=APPDIR):
+def run_scenario(name, state, steps, work, bindir, bash, bat="wsl-setup.bat", args=None, extra_env=None, appdir=APPDIR):
+    # Every scenario drives the classic menu unless it passes args itself;
+    # args=() really starts the .bat with none (the one-click scenarios).
+    if args is None:
+        args = ("/menu",) if bat == "wsl-setup.bat" else ()
     global SCEN
     SCEN = name
     st = os.path.join(work, name)
@@ -344,6 +348,7 @@ def main():
               f"Start WSL now did not open the shell last: {[c['argv'] for c in calls(st)][-2:]}")
         check(out.count("Setup finished. What next?") == 3, "post-install menu did not come back after the shell")
         check("Debian GNU/Linux is already installed - skipping install," in out, "not detected as installed")
+        check("2.  Debian GNU/Linux   [installed]" in out, "installed distro not marked in the menu")
         check(installs(st) == [], f"re-run installed {installs(st)}")
         check(read(os.path.join(st, "root-Debian", "chpasswd.log")).strip("\n") == "dev:" + PW, "re-run chpasswd")
         if failed > before: shown.append(st)
@@ -383,7 +388,9 @@ def main():
         # No --version answer: real Windows then asks for the WSL feature,
         # which is on for the runner -> the built-in-WSL line.
         check("[OK] WSL is installed - built-in Windows version" in out, "feature-based WSL check not shown")
-        check("1.  Ubuntu - latest LTS" in out and "2.  Debian" in out, "fallback menu not shown")
+        check("[offline list, cached 2026-11-23]" in out, "offline catalog note missing")
+        check("1.  Ubuntu" in out and "8.  Debian GNU/Linux" in out, "fallback menu not shown")
+        check("Selected: Ubuntu   [wsl.exe --install -d Ubuntu]" in out, "wrong fallback selection")
         check(installs(st) == ["Ubuntu"], f"installed {installs(st)}")
         if failed > before: shown.append(st)
 
@@ -572,6 +579,103 @@ def main():
         check(read(os.path.join(st, "root-Ubuntu-24.04", "chpasswd.log")).strip("\n") == "dev:" + PW, "account not set up")
         check(not any(c["argv"][:2] == ["--list", "--online"] for c in calls(st)), "fetched the list for a registered distro")
         check(leak(st) == "ok", "credential forwarding: " + leak(st))
+        if failed > before: shown.append(st)
+
+        print("=== WIN E2E 5-help: /help prints every option and exits ===", flush=True)
+        st, out = run_scenario("help", {"installed": [], "online": "utf16"}, [], work, bindir, bash, args=("/help",))
+        before = failed
+        check("Linux account for /auto (required)" in out, "/help cut off at /user")
+        check("a Windows restart is needed, 1 something failed." in out, "/help exit codes missing")
+        check(MENU not in out, "opened the menu instead of exiting")
+        if failed > before: shown.append(st)
+
+        print("=== WIN E2E 5-list: /list prints the live list and exits, no menu ===", flush=True)
+        st, out = run_scenario("list", {"installed": ["Ubuntu-24.04"], "online": "utf16"}, [], work, bindir, bash, args=("/list",))
+        before = failed
+        check('Distros "wsl --list --online" offers:' in out, "list banner missing")
+        check("Ubuntu-24.04   Ubuntu 24.04 LTS" in out, "list rows missing")
+        check("Ubuntu-24.04   Ubuntu 24.04 LTS   [installed]" in out, "/list did not mark an installed distro")
+        check(MENU not in out, "opened the menu instead of exiting")
+        if failed > before: shown.append(st)
+
+        ONE = "Install which distro [1]: "
+        print("=== WIN E2E 13-oneclick: no arguments -> one press, user, password, dev tools, self-check ===", flush=True)
+        st, out = run_scenario("oneclick", {"installed": [], "online": "utf16"}, [
+            [ONE, ""], [USER, "dev"], [PWD1, PW], [PWD2, PW],
+            ["Press Enter to start, or type n to cancel: ", ""],
+            ["Running setup-dev-tools.sh", None], ["Dev-tools setup finished.", None],
+            ["Setup finished and every check passed.", None],
+            ["Setup finished. What next?", None], [MENU, "0"], ["Done.", None], [KEY, ""]],
+            work, bindir, bash, args=())
+        before = failed
+        check("Recommended: 1.  AlmaLinux OS 9" in out, "one-click recommendation missing")
+        check('Installing AlmaLinux OS 9 with dev tools for user "dev"' in out, "one-click summary missing")
+        check(installs(st) == ["AlmaLinux-9"], f"installed {installs(st)}")
+        check(read(os.path.join(st, "root-AlmaLinux-9", "chpasswd.log")).strip("\n") == "dev:" + PW, "account not set up")
+        check("[OK] User \"dev\" is registered in AlmaLinux OS 9." in out, "account was not confirmed")
+        check("[OK] node answers" in out, "dev tools not checked")
+        check("Setup finished and every check passed." in out, "no success line")
+        check(leak(st) == "ok", "credential forwarding: " + leak(st))
+        if failed > before: shown.append(st)
+
+        print("=== WIN E2E 13-oneclick-menu: 0 at the one-click prompt -> classic menu, nothing installed ===", flush=True)
+        st, out = run_scenario("oneclick-menu", {"installed": [], "online": "utf16"}, [
+            [ONE, "0"], [MENU, "0"], ["Done.", None], [KEY, ""]], work, bindir, bash, args=())
+        before = failed
+        check("1.  Install a Linux distro" in out, "classic menu not shown")
+        check(installs(st) == [], f"typing 0 installed {installs(st)}")
+        if failed > before: shown.append(st)
+
+        PW_B64 = base64.b64encode(PW.encode()).decode()
+        print("=== WIN E2E 5-auto: /auto ... /tools no -> unattended setup + self-check ===", flush=True)
+        st, out = run_scenario("auto", {"installed": [], "online": "utf16"}, [], work, bindir, bash,
+                               args=("/auto", "Ubuntu-24.04", "/user", "dev", "/tools", "no"),
+                               extra_env={"WSL_SETUP_PASS_B64": PW_B64})
+        before = failed
+        check("Automatic setup: Ubuntu-24.04" in out, "auto banner missing")
+        check(installs(st) == ["Ubuntu-24.04"], f"installed {installs(st)}")
+        check(read(os.path.join(st, "root-Ubuntu-24.04", "chpasswd.log")).strip("\n") == "dev:" + PW, "account not set up")
+        check("[OK] the account dev exists" in out, "self-check did not confirm the account")
+        check("[OK] wsl opens as dev" in out, "self-check did not confirm the default user")
+        check("5 passed, 0 warnings, 0 failed" in out, "self-check summary missing")
+        check("Automatic setup finished and every check passed." in out, "no success line")
+        check(KEY not in out, "auto mode waited for a key")
+        check(leak(st) == "ok", "credential forwarding: " + leak(st))
+        if failed > before: shown.append(st)
+
+        print("=== WIN E2E 5-auto-restart: restart pending, /no-restart-prompt -> says so, no restart ===", flush=True)
+        drop_runonce()
+        reboot_key = os.path.join(work, "reboot-pending-auto")
+        open(reboot_key, "w").close()
+        st, out = run_scenario("auto-restart", {"installed": [], "online": "utf16", "never_ready": True}, [],
+                               work, bindir, bash,
+                               args=("/auto", "Ubuntu-24.04", "/user", "dev", "/tools", "no", "/no-restart-prompt"),
+                               extra_env={"WSL_SETUP_PASS_B64": PW_B64, "WSL_SETUP_WAIT_TIMEOUT": "3",
+                                          "WSL_SETUP_WAIT_INTERVAL": "1", "WSL_SETUP_REBOOT_KEYS": reboot_key,
+                                          "WSL_SETUP_RUNONCE_KEY": "HKCU:\\" + RUNONCE})
+        before = failed
+        check("Restart Windows, then run the same /auto command again." in out, "restart notice missing")
+        check(runonce_value() is None, "scheduled a restart despite /no-restart-prompt")
+        check("Verifying the setup" not in out, "ran the self-check without a distro")
+        check(KEY not in out, "auto mode waited for a key")
+        drop_runonce()
+        if failed > before: shown.append(st)
+
+        print("=== WIN E2E 5-auto-reboot: restart pending -> RunOnce repeats the /auto command + restart ===", flush=True)
+        drop_runonce()
+        st, out = run_scenario("auto-reboot", {"installed": [], "online": "utf16", "never_ready": True}, [],
+                               work, bindir, bash,
+                               args=("/auto", "Ubuntu-24.04", "/user", "dev", "/tools", "no"),
+                               extra_env=resume_env("auto-reboot", WSL_SETUP_PASS_B64=PW_B64, WSL_SETUP_WAIT_TIMEOUT="3",
+                                                    WSL_SETUP_WAIT_INTERVAL="1", WSL_SETUP_REBOOT_KEYS=reboot_key))
+        before = failed
+        entry = (runonce_value() or ("",))[0]
+        check(entry.endswith('" /auto Ubuntu-24.04 /user dev /tools no"'), f"RunOnce entry [{entry}]")
+        check(PW_B64 not in entry and PW not in entry, "the password is in the RunOnce entry")
+        check(os.path.exists(os.path.join(work, "sd-auto-reboot.txt")), "shutdown was not run")
+        check("Could not schedule the restart" not in out, "could not schedule its own restart")
+        check(KEY not in out, "auto mode waited for a key")
+        drop_runonce()
         if failed > before: shown.append(st)
 
         print("=== WIN E2E 5-preflight-restart: VMP waits for a restart -> y -> RunOnce + restart ===", flush=True)

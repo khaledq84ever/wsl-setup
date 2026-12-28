@@ -1,0 +1,31 @@
+The following is a list of valid distributions that can be installed.
+Install using 'wsl.exe --install <Distro>'.
+
+NAME                            FRIENDLY NAME
+Ubuntu                          Ubuntu
+Ubuntu-24.04                    Ubuntu 24.04 LTS
+Ubuntu-22.04                    Ubuntu 22.04 LTS
+Ubuntu-20.04                    Ubuntu 20.04 LTS
+Ubuntu-24.04-ARM64              Ubuntu 24.04 LTS (ARM64)
+Ubuntu-26.04                    Ubuntu 26.04 LTS
+Ubuntu-26.04-ARM64              Ubuntu 26.04 LTS (ARM64)
+Debian                          Debian GNU/Linux
+Debian-13                       Debian 13
+kali-linux                      Kali Linux Rolling
+openSUSE-Leap-15.6              openSUSE Leap 15.6
+openSUSE-Tumbleweed             openSUSE Tumbleweed
+SUSE-Linux-Enterprise-15-SP6    SUSE Linux Enterprise 15 SP6
+SUSE-Linux-Enterprise-15-SP7    SUSE Linux Enterprise 15 SP7
+FedoraLinux-42                  Fedora Linux 42
+FedoraLinux-43                  Fedora Linux 43
+FedoraLinux-44                  Fedora Linux 44
+OracleLinux_8_10                Oracle Linux 8.10
+OracleLinux_9_5                 Oracle Linux 9.5
+OracleLinux_10_0                Oracle Linux 10.0
+AlmaLinux-8                     AlmaLinux OS 8
+AlmaLinux-9                     AlmaLinux OS 9
+AlmaLinux-10                    AlmaLinux OS 10
+RockyLinux-8                    Rocky Linux 8
+RockyLinux-9                    Rocky Linux 9
+RockyLinux-10                   Rocky Linux 10
+archlinux                       Arch Linux

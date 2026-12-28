@@ -1,6 +1,6 @@
 <#
 list-distros.ps1 - print the distros `wsl.exe --list --online` offers, one per
-line as  NAME|FRIENDLY NAME , for wsl-setup.bat to read with `for /f`.
+line as  NAME|FRIENDLY NAME|installed , for wsl-setup.bat to read with `for /f`.
 
 Why this is not done in cmd: wsl.exe writes UTF-16LE when its output is piped,
 unless it is new enough to honour WSL_UTF8=1. cmd's `for /f`/findstr cannot
@@ -15,6 +15,17 @@ where <name> is a plain identifier. The column header is the first such row
 and is skipped only if it has no lowercase letter (NAME, NOM, NOMBRE, ...).
 Intro and error prose never has a 2+ space gap, so a failure yields 0 rows.
 
+-Fallback prints the cached catalog instead of asking wsl.exe. That is what
+`wsl --list --online` last published (see test/fixtures/wsl-list-online.txt);
+it exists because a brand-new PC may have no network exactly when this tool is
+run. The unit test fails if the catalog and that fixture disagree, so the two
+cannot drift apart silently.
+
+-MarkInstalled adds a third field,  installed , to rows whose name also
+appears in `wsl.exe --list --quiet` (case-insensitive, like WSL itself). A
+failed lookup is not an error: it just means no marks, and the list still
+works. /list and the menu both use this.
+
 Exit codes: 0 = rows printed, 1 = no rows found, 2 = wsl.exe could not be
 run or timed out. On failure, what wsl.exe said goes to stderr, which
 `for /f` does not capture, so it shows on the console for the user.
@@ -25,9 +36,44 @@ run or timed out. On failure, what wsl.exe said goes to stderr, which
 param(
     [string]$WslExe = 'wsl.exe',
     [string]$WslArgs = '--list --online',
-    [int]$TimeoutSec = 90
+    [int]$TimeoutSec = 90,
+    [switch]$Fallback,
+    [switch]$MarkInstalled
 )
 $ErrorActionPreference = 'Stop'
+
+# The cached catalog: `wsl --list --online` when this file was last updated.
+# Ubuntu first, like Microsoft's own output, so the one-click flow's
+# recommended entry is Ubuntu.
+$CachedCatalog = @(
+    'Ubuntu|Ubuntu',
+    'Ubuntu-24.04|Ubuntu 24.04 LTS',
+    'Ubuntu-22.04|Ubuntu 22.04 LTS',
+    'Ubuntu-20.04|Ubuntu 20.04 LTS',
+    'Ubuntu-24.04-ARM64|Ubuntu 24.04 LTS (ARM64)',
+    'Ubuntu-26.04|Ubuntu 26.04 LTS',
+    'Ubuntu-26.04-ARM64|Ubuntu 26.04 LTS (ARM64)',
+    'Debian|Debian GNU/Linux',
+    'Debian-13|Debian 13',
+    'kali-linux|Kali Linux Rolling',
+    'openSUSE-Leap-15.6|openSUSE Leap 15.6',
+    'openSUSE-Tumbleweed|openSUSE Tumbleweed',
+    'SUSE-Linux-Enterprise-15-SP6|SUSE Linux Enterprise 15 SP6',
+    'SUSE-Linux-Enterprise-15-SP7|SUSE Linux Enterprise 15 SP7',
+    'FedoraLinux-42|Fedora Linux 42',
+    'FedoraLinux-43|Fedora Linux 43',
+    'FedoraLinux-44|Fedora Linux 44',
+    'OracleLinux_8_10|Oracle Linux 8.10',
+    'OracleLinux_9_5|Oracle Linux 9.5',
+    'OracleLinux_10_0|Oracle Linux 10.0',
+    'AlmaLinux-8|AlmaLinux OS 8',
+    'AlmaLinux-9|AlmaLinux OS 9',
+    'AlmaLinux-10|AlmaLinux OS 10',
+    'RockyLinux-8|Rocky Linux 8',
+    'RockyLinux-9|Rocky Linux 9',
+    'RockyLinux-10|Rocky Linux 10',
+    'archlinux|Arch Linux'
+)
 
 function ConvertFrom-WslBytes([byte[]]$Bytes) {
     if ($Bytes.Length -ge 2 -and $Bytes[0] -eq 0xFF -and $Bytes[1] -eq 0xFE) {
@@ -68,10 +114,17 @@ function Get-DistroRows([string]$Text) {
     }
 }
 
-function Invoke-WslCapture {
+function Get-CachedRows {
+    foreach ($line in $CachedCatalog) {
+        $name, $friendly = $line -split '\|', 2
+        [pscustomobject]@{ Name = $name; Friendly = $friendly }
+    }
+}
+
+function Invoke-WslCapture([string]$Exe, [string]$Arguments) {
     $psi = New-Object System.Diagnostics.ProcessStartInfo
-    $psi.FileName = $WslExe
-    $psi.Arguments = $WslArgs
+    $psi.FileName = $Exe
+    $psi.Arguments = $Arguments
     $psi.UseShellExecute = $false
     $psi.RedirectStandardOutput = $true
     $psi.RedirectStandardError = $true
@@ -92,18 +145,45 @@ function Invoke-WslCapture {
     (ConvertFrom-WslBytes $out.ToArray()) + "`n" + (ConvertFrom-WslBytes $err.ToArray())
 }
 
-try {
-    $text = Invoke-WslCapture
-} catch {
-    [Console]::Error.WriteLine("Could not run '$WslExe $WslArgs': $($_.Exception.Message)")
-    exit 2
+# The names `wsl.exe --list --quiet` reports. A failure here is expected on a
+# PC where WSL is not installed yet: no names, no marks, no error.
+function Get-InstalledNames {
+    try {
+        $text = Invoke-WslCapture $WslExe '--list --quiet'
+    } catch {
+        return @()
+    }
+    $names = @()
+    foreach ($raw in (($text -replace "`0", '') -split "`r*`n")) {
+        $n = $raw.Trim()
+        if ($n) { $names += $n }
+    }
+    return $names
 }
 
-$rows = @(Get-DistroRows $text)
-if ($rows.Count -eq 0) {
-    [Console]::Error.WriteLine("wsl.exe returned no distro list. It said:")
-    [Console]::Error.WriteLine(($text -replace "`0", '').Trim())
-    exit 1
+if ($Fallback) {
+    $rows = @(Get-CachedRows)
+} else {
+    try {
+        $text = Invoke-WslCapture $WslExe $WslArgs
+    } catch {
+        [Console]::Error.WriteLine("Could not run '$WslExe $WslArgs': $($_.Exception.Message)")
+        exit 2
+    }
+    $rows = @(Get-DistroRows $text)
+    if ($rows.Count -eq 0) {
+        [Console]::Error.WriteLine("wsl.exe returned no distro list. It said:")
+        [Console]::Error.WriteLine(($text -replace "`0", '').Trim())
+        exit 1
+    }
 }
-foreach ($r in $rows) { '{0}|{1}' -f $r.Name, $r.Friendly }
+
+$installed = @()
+if ($MarkInstalled) { $installed = @(Get-InstalledNames) }
+foreach ($r in $rows) {
+    $mark = ''
+    # -contains is case-insensitive for strings, which is what WSL does too.
+    if ($installed.Count -gt 0 -and ($installed -contains $r.Name)) { $mark = '|installed' }
+    '{0}|{1}{2}' -f $r.Name, $r.Friendly, $mark
+}
 exit 0

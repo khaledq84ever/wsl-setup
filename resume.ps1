@@ -25,8 +25,15 @@ path with % or " in it (cmd.exe would expand %...% in that command line); and
 a command line over 260 characters (the documented RunOnce limit). Nothing
 here stores the username or password: after the restart they are asked again.
 
+-Mode Auto (env WSL_SETUP_RESUME_MODE=Auto) writes "/auto <Distro>"
+instead of "/resume <Distro>", and WSL_SETUP_RESUME_ARGS (for example
+" /user dev /tools yes") is appended so an unattended run starts the same
+way after the restart. Extra args are limited to letters, digits, space,
+dot, slash, underscore and hyphen.
+
 Values come in as environment variables, never spliced into a command:
-WSL_SETUP_SELF (the .bat's full path) and WSL_SETUP_RESUME_DISTRO.
+WSL_SETUP_SELF (the .bat's full path), WSL_SETUP_RESUME_DISTRO,
+WSL_SETUP_RESUME_MODE and WSL_SETUP_RESUME_ARGS.
 -RunOnceKey / -StoreFile / -ShutdownExe / -DelaySec exist for the tests
 (test/resume.tests.ps1). The end-to-end tests cannot pass parameters and use
 WSL_SETUP_RUNONCE_KEY, WSL_SETUP_RUNONCE_FILE (a plain file instead of the
@@ -34,6 +41,8 @@ registry - Linux has none) and WSL_SETUP_SHUTDOWN_EXE. Unset in normal use.
 #>
 param(
     [Parameter(Mandatory)] [ValidateSet('Restart', 'Clear', 'Show')] [string]$Action,
+    [ValidateSet('Resume', 'Auto')] [string]$Mode = $(if ($env:WSL_SETUP_RESUME_MODE) { $env:WSL_SETUP_RESUME_MODE } else { 'Resume' }),
+    [string]$ExtraArgs = $env:WSL_SETUP_RESUME_ARGS,
     [string]$Distro = $env:WSL_SETUP_RESUME_DISTRO,
     [string]$BatPath = $env:WSL_SETUP_SELF,
     [string]$RunOnceKey = $(if ($env:WSL_SETUP_RUNONCE_KEY) { $env:WSL_SETUP_RUNONCE_KEY } else {
@@ -93,8 +102,13 @@ if (-not $BatPath -or $BatPath.Contains('"') -or $BatPath.Contains('%') -or -not
     Refuse @('Cannot continue automatically from this folder (its path is',
              'missing or has a % in it): Windows would not find the tool again.')
 }
+if ($ExtraArgs -and $ExtraArgs -notmatch '^( [A-Za-z0-9_./-]+)*$') {
+    Refuse @('Cannot continue automatically: the extra options contain',
+             'characters Windows would change in the command line.')
+}
 $sysRoot = if ($env:SystemRoot) { $env:SystemRoot } else { 'C:\Windows' }
-$cmd = '"' + ($sysRoot.TrimEnd('\') + '\System32\cmd.exe') + '" /c ""' + $BatPath + '" /resume ' + $Distro + '"'
+$verb = if ($Mode -eq 'Auto') { '/auto ' } else { '/resume ' }
+$cmd = '"' + ($sysRoot.TrimEnd('\') + '\System32\cmd.exe') + '" /c ""' + $BatPath + '" ' + $verb + $Distro + $ExtraArgs + '"'
 if ($cmd.Length -gt 260) {
     Refuse @('Cannot continue automatically: the path of this folder is too long',
              'for Windows to start the tool again by itself.')

@@ -128,8 +128,8 @@ jobs:
             tests: wsl-status
           - helpers: diag preflight
             tests: diag preflight
-          - helpers: resume
-            tests: resume
+          - helpers: resume selfcheck
+            tests: resume selfcheck
     steps:
       - uses: actions/checkout@v7
 
