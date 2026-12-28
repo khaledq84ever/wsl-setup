@@ -783,7 +783,7 @@ if "!waitResult!"=="0" goto READY
 
 if "!waitResult!"=="2" goto WAITREBOOT
 
-echo %CLR_RED%[ERROR]%CLR_RESET% !selectedFriendly! did not become ready after 5 minutes.
+echo %CLR_RED%[ERROR]%CLR_RESET% !selectedFriendly! did not become ready in time.
 echo         Try launching it manually first: wsl -d !selectedName!
 echo         If that also hangs, Windows may need a restart to finish
 echo         enabling WSL. Restart your PC, then run this tool again
@@ -817,7 +817,7 @@ REM  the RunOnce entry and restart, so the same command continues by itself.
 if defined AUTO_NORESTART (
     echo.
     echo Restart Windows, then run the same /auto command again. It picks up
-    echo where it left off. Nothing was changed by this run.
+    echo where it left off.
     exit /b 2
 )
 echo.
@@ -1343,6 +1343,7 @@ echo   Verifying the setup
 echo %CLR_CYAN%=========================================================%CLR_RESET%
 set "checkFailed="
 set "checkWarned="
+set "checkDone="
 REM  The dev tools turned systemd on, which counts from the next start of the
 REM  distro: restart it, or Docker's service would not be running yet.
 if /i "!SELFCHECK_TOOLS!"=="yes" wsl.exe --terminate !selectedName! >nul 2>&1
@@ -1356,7 +1357,16 @@ for /f "usebackq tokens=1,* delims=|" %%A in (`powershell -NoProfile -ExecutionP
         echo   %CLR_RED%[FAIL]%CLR_RESET% %%B
         set "checkFailed=1"
     )
-    if /i "%%A"=="SELFCHECK" echo   %%B
+    if /i "%%A"=="SELFCHECK" (
+        echo   %%B
+        set "checkDone=1"
+    )
+)
+REM  The summary is selfcheck.ps1's last line. Without it the script died
+REM  half way: no [FAIL] was printed, but nothing was proven either.
+if not defined checkDone (
+    echo   %CLR_RED%[FAIL]%CLR_RESET% The self-check did not finish - see any message above.
+    set "checkFailed=1"
 )
 exit /b
 

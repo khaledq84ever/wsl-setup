@@ -266,7 +266,7 @@ for kind in reboot notready; do
         # Offered to restart and continue automatically: declined here.
         THEN="[$OFFER, \"n\"],"
     else
-        WANT='Ubuntu 24.04 LTS did not become ready after 5 minutes.'; UNWANTED='Windows needs a restart'
+        WANT='Ubuntu 24.04 LTS did not become ready in time.'; UNWANTED='Windows needs a restart'
         THEN=""
     fi
     WSL_SETUP_WAIT_TIMEOUT=3 WSL_SETUP_WAIT_INTERVAL=1 WSL_SETUP_REBOOT_KEYS="$KEYFILE" \
@@ -582,6 +582,15 @@ if [ "${SKIPPED:-0}" != 1 ]; then
     has '9 passed, 0 warnings, 0 failed'
     DT=$(python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print(d["user"], d["same"])' "$ST/devtools.json" 2>/dev/null || echo missing)
     [ "$DT" = "dev True" ] && ok || bad "dev tools run: [$DT]"
+fi
+end_scenario
+
+echo "=== E2E 12-auto-nocheck: selfcheck.ps1 crashes -> an error, never 'every check passed' ==="
+E2E_ARGS="/auto Debian /user dev /tools no" WSL_SETUP_PASS_B64="$PW_B64" \
+run_scenario "auto-nocheck" '{"installed":["Debian"],"online":"utf16","ps_crash":"selfcheck.ps1"}' "[]"
+if [ "${SKIPPED:-0}" != 1 ]; then
+    has 'The self-check did not finish'
+    grep -qF 'every check passed' "$OUT" && bad "claims every check passed" || ok
 fi
 end_scenario
 
