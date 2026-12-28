@@ -19,6 +19,7 @@ REM  Command-line options, all read here with delayed expansion off:
 REM    /auto <Distro>       unattended setup, then run the self-check
 REM    /user <name>         the Linux account (required by /auto)
 REM    /tools yes^|no       install the dev tools (default yes in /auto)
+REM    /sudo password       /auto: sudo asks for the password (needs /tools no)
 REM    /no-restart-prompt   /auto: never offer or schedule a restart
 REM    /list                print the live distro list and exit
 REM    /help                print this help and exit
@@ -29,6 +30,7 @@ set "AUTO_MODE="
 set "AUTO_DISTRO="
 set "AUTO_USER="
 set "AUTO_TOOLS=yes"
+set "AUTO_SUDO=nopasswd"
 set "AUTO_NORESTART="
 set "LIST_ONLY="
 set "HELP_ONLY="
@@ -54,6 +56,10 @@ if /i "%~1"=="/tools" (
     set "AUTO_TOOLS=%~2"
     shift
 )
+if /i "%~1"=="/sudo" (
+    set "AUTO_SUDO=%~2"
+    shift
+)
 shift
 goto PARSEARGS
 :ARGSEND
@@ -63,6 +69,7 @@ REM  the classic menu; /auto, /list and /help keep their own modes.
 if not defined RESUME_ASKED if not defined AUTO_MODE if not defined LIST_ONLY if not defined HELP_ONLY if not defined MENU_ONLY set "ONECLICK=1"
 REM  The self-check runs with the tools question answered for this run.
 set "SELFCHECK_TOOLS=yes"
+set "SUDO_MODE=nopasswd"
 title WSL Setup
 
 REM =====================================================================
@@ -103,6 +110,7 @@ if defined HELP_ONLY (
     echo                         tools, then verify it all and report
     echo   /user ^<name^>           Linux account for /auto ^(required^)
     echo   /tools yes^|no          install Node, Docker and GitHub CLI ^(default yes^)
+    echo   /sudo password         /auto: sudo asks for the password ^(needs /tools no^)
     echo   /no-restart-prompt     /auto: report a needed restart, never schedule one
     echo   /resume ^<Distro^>       continue after a restart ^(used by the tool itself^)
     echo.
@@ -159,7 +167,7 @@ if not "%errorlevel%"=="0" (
     REM  snippet reads the AUTO_ variables set above and passes on only plain
     REM  values: a bad name is left out and a bad /tools becomes "invalid", so
     REM  the elevated copy stops with its usual message.
-    powershell -NoProfile -Command "try { $a = @(); if ($env:WSL_SETUP_RESUME_ASKED) { $a += '/resume'; if ($env:WSL_SETUP_RESUME_DISTRO -cmatch '^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$') { $a += $env:WSL_SETUP_RESUME_DISTRO } }; if ($env:WSL_SETUP_MENU) { $a += '/menu' }; if ($env:AUTO_MODE) { $a += '/auto'; if ($env:AUTO_DISTRO -cmatch '^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$') { $a += $env:AUTO_DISTRO }; if ($env:AUTO_USER -cmatch '^[a-z_][a-z0-9_-]{0,31}$') { $a += '/user', $env:AUTO_USER }; $a += '/tools'; if ($env:AUTO_TOOLS -in 'yes', 'no') { $a += $env:AUTO_TOOLS } else { $a += 'invalid' }; if ($env:AUTO_NORESTART) { $a += '/no-restart-prompt' } }; $p = @{ FilePath = $env:WSL_SETUP_SELF; Verb = 'RunAs'; ErrorAction = 'Stop' }; if ($a.Count) { $p.ArgumentList = $a }; Start-Process @p } catch { exit 1 }"
+    powershell -NoProfile -Command "try { $a = @(); if ($env:WSL_SETUP_RESUME_ASKED) { $a += '/resume'; if ($env:WSL_SETUP_RESUME_DISTRO -cmatch '^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$') { $a += $env:WSL_SETUP_RESUME_DISTRO } }; if ($env:WSL_SETUP_MENU) { $a += '/menu' }; if ($env:AUTO_MODE) { $a += '/auto'; if ($env:AUTO_DISTRO -cmatch '^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$') { $a += $env:AUTO_DISTRO }; if ($env:AUTO_USER -cmatch '^[a-z_][a-z0-9_-]{0,31}$') { $a += '/user', $env:AUTO_USER }; $a += '/tools'; if ($env:AUTO_TOOLS -in 'yes', 'no') { $a += $env:AUTO_TOOLS } else { $a += 'invalid' }; if ($env:AUTO_SUDO -eq 'password') { $a += '/sudo', 'password' } elseif ($env:AUTO_SUDO -ne 'nopasswd') { $a += '/sudo', 'invalid' }; if ($env:AUTO_NORESTART) { $a += '/no-restart-prompt' } }; $p = @{ FilePath = $env:WSL_SETUP_SELF; Verb = 'RunAs'; ErrorAction = 'Stop' }; if ($a.Count) { $p.ArgumentList = $a }; Start-Process @p } catch { exit 1 }"
     if errorlevel 1 (
         echo.
         echo %CLR_RED%[ERROR]%CLR_RESET% Administrator rights were not granted - nothing was changed.
@@ -579,6 +587,22 @@ if "!PASS_B64!"=="" (
     goto MENU
 )
 
+REM  One-click keeps the default: it promises no other questions, and its dev
+REM  tools install without prompts. Only an exact 2 picks the safer mode.
+set "SUDO_MODE=nopasswd"
+if defined ONECLICK goto SUDODONE
+:ASKSUDO
+echo.
+echo   sudo runs commands as administrator inside Linux:
+echo     1  No password needed - convenient
+echo     2  Ask for my password - safer
+set "sudoChoice="
+set /p sudoChoice="  sudo mode [1]: "
+if "!sudoChoice!"=="" set "sudoChoice=1"
+if "!sudoChoice!"=="2" set "SUDO_MODE=password"
+if not "!sudoChoice!"=="1" if not "!sudoChoice!"=="2" goto ASKSUDO
+:SUDODONE
+
 REM  One-click: everything is decided now, so show one summary line and ask a
 REM  single question that defaults to yes. The dev tools are installed without
 REM  a second question further down.
@@ -726,9 +750,9 @@ REM  Otherwise every later wsl.exe call in this window - including
 REM  setup-dev-tools.sh, which runs installers from the internet - would
 REM  still receive PASS_B64 in its environment.
 if defined origWSLENV (
-    set "WSLENV=USER_B64:PASS_B64:!origWSLENV!"
+    set "WSLENV=USER_B64:PASS_B64:SUDO_MODE:!origWSLENV!"
 ) else (
-    set "WSLENV=USER_B64:PASS_B64"
+    set "WSLENV=USER_B64:PASS_B64:SUDO_MODE"
 )
 wsl.exe -d !selectedName! -u root -- bash "!TMPSCRIPT!"
 set "userScriptResult=!errorlevel!"
@@ -879,6 +903,7 @@ if not exist "!SELF_DIR!setup-dev-tools.sh" (
 :RUNDEVTOOLS
 echo.
 echo Running setup-dev-tools.sh inside !selectedFriendly! ...
+if "!SUDO_MODE!"=="password" echo Type your new Linux password when sudo asks for it.
 REM  Copy it by its plain name (see the cd at the top) into a private temp file
 REM  (the new user's own mktemp - see the note at setup-user.sh above), strip
 REM  CR - the file may be checked out with CRLF on Windows - then run it as
@@ -1042,6 +1067,15 @@ if /i not "!AUTO_TOOLS!"=="yes" if /i not "!AUTO_TOOLS!"=="no" (
     set "AUTOREASON=/tools must be yes or no."
     goto AUTOFAIL
 )
+if /i not "!AUTO_SUDO!"=="nopasswd" if /i not "!AUTO_SUDO!"=="password" (
+    set "AUTOREASON=/sudo must be password or nopasswd."
+    goto AUTOFAIL
+)
+if /i "!AUTO_SUDO!"=="password" if /i not "!AUTO_TOOLS!"=="no" (
+    set "AUTOREASON=/sudo password needs /tools no: installing them would stop to ask for the password."
+    goto AUTOFAIL
+)
+if /i "!AUTO_SUDO!"=="password" set "SUDO_MODE=password"
 set "CHK_VAL=!AUTO_USER!"
 set "CHK_RE=^[a-z_][a-z0-9_-]{0,31}$"
 call :MATCHRE
@@ -1182,7 +1216,7 @@ set "checkWarned="
 REM  The dev tools turned systemd on, which counts from the next start of the
 REM  distro: restart it, or Docker's service would not be running yet.
 if /i "!SELFCHECK_TOOLS!"=="yes" wsl.exe --terminate !selectedName! >nul 2>&1
-for /f "usebackq tokens=1,* delims=|" %%A in (`powershell -NoProfile -ExecutionPolicy Bypass -File "!SELF_DIR!selfcheck.ps1" -Distro "!selectedName!" -User "!SETUP_USER!" -Tools "!SELFCHECK_TOOLS!"`) do (
+for /f "usebackq tokens=1,* delims=|" %%A in (`powershell -NoProfile -ExecutionPolicy Bypass -File "!SELF_DIR!selfcheck.ps1" -Distro "!selectedName!" -User "!SETUP_USER!" -Tools "!SELFCHECK_TOOLS!" -Sudo "!SUDO_MODE!"`) do (
     if /i "%%A"=="PASS" echo   %CLR_GREEN%[OK]%CLR_RESET% %%B
     if /i "%%A"=="WARN" (
         echo   %CLR_YELLOW%[WARN]%CLR_RESET% %%B
@@ -1234,6 +1268,7 @@ set "WSL_SETUP_SELF=!SELF_PATH!"
 set "WSL_SETUP_RESUME_DISTRO=!selectedName!"
 set "WSL_SETUP_RESUME_MODE=Auto"
 set "WSL_SETUP_RESUME_ARGS= /user !AUTO_USER! /tools !AUTO_TOOLS!"
+if "!SUDO_MODE!"=="password" set "WSL_SETUP_RESUME_ARGS=!WSL_SETUP_RESUME_ARGS! /sudo password"
 powershell -NoProfile -ExecutionPolicy Bypass -File "!SELF_DIR!resume.ps1" -Action Restart -Mode Auto
 if "!errorlevel!"=="0" exit /b 0
 exit /b 1

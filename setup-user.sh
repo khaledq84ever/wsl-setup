@@ -49,15 +49,22 @@ id -u "$u" >/dev/null 2>&1 || useradd -m -s /bin/bash "$u"
 # Set/refresh the password from stdin - never on the command line.
 printf '%s:%s\n' "$u" "$p" | chpasswd
 # Add to the admin group. Debian/Ubuntu use 'sudo'; Fedora/Arch/openSUSE use
-# 'wheel'. Membership is best-effort - the NOPASSWD rule below is what actually
+# 'wheel'. Membership is best-effort - the sudoers rule below is what actually
 # grants sudo, so this must not abort the script if the group is absent.
 usermod -aG sudo "$u" 2>/dev/null || usermod -aG wheel "$u" 2>/dev/null || true
 
-# --- passwordless sudo ---
+# --- sudo, with or without a password ---
+# SUDO_MODE=password: sudo asks for the account's password. The rule is still
+# written: on Arch and openSUSE the wheel group alone grants nothing. The same
+# file is used either way, so a re-run switches the mode.
 # The username is validated by wsl-setup.bat against ^[a-z_][a-z0-9_-]*$ before
 # we get here, so it contains no sudoers- or sed-special characters.
 mkdir -p "$SUDOERS_DIR"
-printf '%s ALL=(ALL) NOPASSWD:ALL\n' "$u" > "$SUDOERS_DIR/$u"
+if [ "${SUDO_MODE:-nopasswd}" = password ]; then
+    printf '%s ALL=(ALL) ALL\n' "$u" > "$SUDOERS_DIR/$u"
+else
+    printf '%s ALL=(ALL) NOPASSWD:ALL\n' "$u" > "$SUDOERS_DIR/$u"
+fi
 chmod 0440 "$SUDOERS_DIR/$u"
 
 # --- default user in wsl.conf, WITHOUT clobbering other sections ---

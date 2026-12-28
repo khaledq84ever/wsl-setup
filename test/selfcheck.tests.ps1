@@ -79,6 +79,12 @@ With-Knobs @{ FAIL_MATCH = 'sudo -n' }
 Test-Sc 'sudo needs a password' @('-Distro', 'Dev', '-User', 'dev', '-Tools', 'no') 0 @(
     'WARN|sudo asks for a password') @('FAIL|')
 
+Test-Sc 'sudo asks, as chosen' @('-Distro', 'Dev', '-User', 'dev', '-Tools', 'no', '-Sudo', 'password') 0 @(
+    'PASS|sudo asks for the password, as chosen', '5 passed, 0 warnings') @('WARN|')
+Clear-Knobs
+Test-Sc 'sudo does not ask although chosen' @('-Distro', 'Dev', '-User', 'dev', '-Tools', 'no', '-Sudo', 'password') 0 @(
+    'WARN|sudo does not ask for the password') @('FAIL|')
+
 With-Knobs @{ WHOAMI_OUT = 'root' }
 Test-Sc 'default user differs' @('-Distro', 'Dev', '-User', 'dev', '-Tools', 'no') 0 @(
     'WARN|wsl opens as root, not dev') @('PASS|wsl opens as dev')
