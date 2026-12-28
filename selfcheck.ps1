@@ -9,7 +9,8 @@ Checks, in order:
   PASS  the distro answers as root
   PASS  the Linux account exists
   PASS  plain "wsl" logs in as that account (the default user)
-  WARN  sudo asks for a password or not, as chosen (-Sudo)
+  WARN  sudo asks for a password or not, as chosen (-Sudo); FAIL if there is
+        no sudo at all
   WARN  systemd is running (Docker's service needs it: without -Tools yes, a
         distro that does not use systemd is fine and gets no line)
   FAIL  each requested dev tool starts: node, docker, gh
@@ -78,7 +79,9 @@ else {
 }
 
 $r = Run @('-d', $Distro, '-u', $User, '--', 'sudo', '-n', 'true')
-if ($Sudo -eq 'password') {
+# 127 = the shell did not find it: setup-user.sh could not install sudo.
+if ($r.Code -eq 127) { Show 'FAIL' 'sudo is not installed - check the internet connection, then set this distro up again' }
+elseif ($Sudo -eq 'password') {
     if ($r.Code -ne 0) { Show 'PASS' 'sudo asks for the password, as chosen' }
     else { Show 'WARN' 'sudo does not ask for the password, although that was chosen' }
 }
