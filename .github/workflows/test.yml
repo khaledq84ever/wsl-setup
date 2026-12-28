@@ -110,7 +110,7 @@ jobs:
   # The PowerShell helpers on the PowerShell that really runs them (5.1):
   # first their unit tests, then the mutation run - one planted bug at a time
   # (including the mutants that undo a 5.1-only workaround), and every one
-  # must make that helper's tests fail. Four jobs side by side, because a
+  # must make that helper's tests fail. Five jobs side by side, because a
   # mutation run takes minutes.
   mutation:
     name: Windows PowerShell 5.1 - unit tests + mutation run (${{ matrix.helpers }})
@@ -128,6 +128,8 @@ jobs:
             tests: wsl-status
           - helpers: diag preflight
             tests: diag preflight
+          - helpers: resume selfcheck
+            tests: resume selfcheck
     steps:
       - uses: actions/checkout@v7
 

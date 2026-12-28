@@ -315,11 +315,60 @@ for i in $(seq 1 "$ITER"); do
     if grep -qx 'systemd=true' "$f" && [ "$(grep -c '\[boot\]' "$f")" = "1" ]; then ok; else bad "devH#$i: indented [boot] not found"; fi
 done
 
+echo "=== DEV TOOLS: downloads are checked, Docker comes from its apt repository ==="
+# curl, apt-get and dpkg are stubs; install_nvm and install_docker are real.
+# shellcheck disable=SC2016,SC2030,SC2031  # stub bodies; subshells on purpose
+{
+DT="$WORKROOT/devtools"; mkdir -p "$DT/bin"
+cat > "$DT/bin/curl" <<'EOF3'
+#!/bin/sh
+echo "$*" >> "$DT_LOG"
+case "$*" in *http_code*)
+    code=200; [ -z "${CURL_FAIL:-}" ] || case "$*" in *"$CURL_FAIL"*) code=${CURL_CODE:-404};; esac
+    printf '%s' "$code"; exit 0;;
+esac
+[ -z "${CURL_FAIL:-}" ] || case "$*" in *"$CURL_FAIL"*) exit 22;; esac
+while [ $# -gt 0 ]; do [ "$1" = "-o" ] && { [ "$2" = /dev/null ] || printf '%s' "$CURL_BODY" > "$2"; }; shift; done
+EOF3
+printf '#!/bin/sh\necho "apt-get $*" >> "$DT_LOG"\n' > "$DT/bin/apt-get"
+printf '#!/bin/sh\necho amd64\n' > "$DT/bin/dpkg"
+# The privileged writes: recorded, with /etc/apt redirected.
+cat > "$DT/bin/fakesudo" <<'EOF3'
+#!/bin/sh
+case "$1" in
+    tee) cat > "$DT_DIR/docker.sources" ;;
+    install) echo "install $*" >> "$DT_LOG" ;;
+    *) "$@" ;;
+esac
+EOF3
+chmod +x "$DT"/bin/*
+export DT_LOG="$DT/log" DT_DIR="$DT"
+NVM_BODY='touch "$DT_DIR/nvm-ran"'
+run_nvm() { rm -f "$DT/nvm-ran"; : > "$DT_LOG"; ( PATH="$DT/bin:$PATH"; NVM_SHA256="$1"; export CURL_BODY="$NVM_BODY"; install_nvm ) 2>"$DT/err"; }
+GOOD_SHA=$(printf '%s' "$NVM_BODY" | sha256sum | cut -d' ' -f1)
+if run_nvm "$GOOD_SHA" && [ -e "$DT/nvm-ran" ]; then ok; else bad "devNvm: the right installer was not run"; fi
+if ! run_nvm "${GOOD_SHA/[0-9a-f]/x}" && [ ! -e "$DT/nvm-ran" ] && grep -q 'checksum differs' "$DT/err"; then ok; else bad "devNvm: an installer with the wrong checksum was run"; fi
+if ! CURL_FAIL=install.sh run_nvm "$GOOD_SHA" && [ ! -e "$DT/nvm-ran" ] && grep -q 'could not download' "$DT/err"; then ok; else bad "devNvm: a failed download was not reported"; fi
+
+osr() { printf '%s\n' "$@" > "$DT/os-release"; docker_repo "$DT/os-release"; }
+if [ "$(osr ID=ubuntu VERSION_CODENAME=noble)" = "ubuntu noble" ]; then ok; else bad "devDocker: Ubuntu repository wrong"; fi
+if [ "$(osr ID=debian VERSION_CODENAME=trixie)" = "debian trixie" ]; then ok; else bad "devDocker: Debian repository wrong"; fi
+if [ -z "$(osr ID=kali ID_LIKE=debian VERSION_CODENAME=kali-rolling)" ]; then ok; else bad "devDocker: Kali given a Docker repository"; fi
+
+run_docker() { : > "$DT_LOG"; rm -f "$DT/docker.sources"; ( PATH="$DT/bin:$PATH"; SUDO=fakesudo; export CURL_BODY=KEY; eval "docker_repo() { echo '$1'; }"; install_docker ) >/dev/null 2>"$DT/err"; }
+if run_docker 'debian trixie' && grep -q 'install -y docker-ce docker-ce-cli containerd.io' "$DT_LOG" && ! grep -q 'get.docker.com' "$DT_LOG" \
+   && [ "$(cat "$DT/docker.sources")" = "$(printf 'Types: deb\nURIs: https://download.docker.com/linux/debian\nSuites: trixie\nComponents: stable\nArchitectures: amd64\nSigned-By: /etc/apt/keyrings/docker.asc')" ]; then ok; else bad "devDocker: apt repository install wrong: $(tr '\n' '|' < "$DT_LOG")"; fi
+if run_docker '' && grep -q 'install -y docker.io' "$DT_LOG" && [ ! -e "$DT/docker.sources" ]; then ok; else bad "devDocker: no docker.io fallback without a repository"; fi
+if CURL_FAIL=dists/newname run_docker 'ubuntu newname' && grep -q 'install -y docker.io' "$DT_LOG" && [ ! -e "$DT/docker.sources" ]; then ok; else bad "devDocker: a release Docker does not publish for was added to apt"; fi
+if ! CURL_FAIL=/gpg run_docker 'ubuntu noble' && ! grep -q 'install -y' "$DT_LOG"; then ok; else bad "devDocker: went on without the signing key"; fi
+if ! CURL_FAIL=/dists/ CURL_CODE=000 run_docker 'ubuntu noble' && ! grep -q 'install -y' "$DT_LOG" && grep -q 'could not reach' "$DT/err"; then ok; else bad "devDocker: a network error installed another Docker"; fi
+}
+
 # ---- the PowerShell embedded in wsl-setup.bat (needs pwsh; skipped if absent) ----
 # PWSH may be a path or a command name; resolve either.
 PWSH_BIN=$(command -v "${PWSH:-pwsh}" 2>/dev/null || true)
 if [ -n "$PWSH_BIN" ]; then
-    for t in bat-powershell.ps1 list-distros.tests.ps1 install-wait.tests.ps1 wsl-status.tests.ps1 diag.tests.ps1 preflight.tests.ps1; do
+    for t in bat-powershell.ps1 list-distros.tests.ps1 install-wait.tests.ps1 wsl-status.tests.ps1 diag.tests.ps1 preflight.tests.ps1 resume.tests.ps1 selfcheck.tests.ps1; do
         if "$PWSH_BIN" -NoProfile -File "$HERE/$t"; then ok; else bad "$t reported failures (see above)"; fi
     done
 else

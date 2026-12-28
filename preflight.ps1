@@ -7,6 +7,8 @@ parse it) and never changes anything.
 Exit codes, for the .bat:
   0 = nothing in the way (an [INFO] line may have been printed)
   3 = a [WARN] was printed - the .bat asks "Continue anyway?"
+  4 = like 3, and Virtual Machine Platform waits for a restart: the .bat
+      first offers to restart now and continue automatically (resume.ps1)
   (not 1: PowerShell exits 1 when a script fails, which is no warning)
 
 Rules:
@@ -53,6 +55,7 @@ function Say([string]$tag, [ConsoleColor]$color, [string[]]$lines) {
 }
 
 $warn = $false
+$restartDue = $false
 if ($hv -ne 'True' -and $fw -eq 'False') {
     $warn = $true
     Say '[WARN]' Yellow @(
@@ -66,7 +69,8 @@ if ($hv -ne 'True' -and $fw -eq 'False') {
         'not start until virtualization is on.')
 }
 if ($vmp -eq 'EnablePending') {
-    $warn = $true
+    # A warning too, but one a restart fixes: exit 4, see the top.
+    $restartDue = $true
     Say '[WARN]' Yellow @(
         'Virtual Machine Platform was just turned on, and Windows has not',
         'restarted since. Restart Windows first, then run this tool again.')
@@ -77,5 +81,6 @@ if ($vmp -eq 'EnablePending') {
         'If this tool asks for a restart, restart and run it again.')
 }
 Write-Host ''
+if ($restartDue) { exit 4 }
 if ($warn) { exit 3 }
 exit 0

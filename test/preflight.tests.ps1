@@ -33,8 +33,8 @@ Test-Pre 'hypervisor running, flag off'      (Args3 Enabled True False)  0 @() @
 Test-Pre 'VMP off, VT on'                    (Args3 Disabled False True) 0 @("[INFO] $VMPOFF", 'may then need a restart') @('[WARN]')
 Test-Pre 'VMP off and VT off'                (Args3 Disabled False False) 3 @("[WARN] $VIRT", "[INFO] $VMPOFF") @($PEND)
 Test-Pre 'VMP being turned off'              (Args3 DisablePending True True) 0 @("[INFO] $VMPOFF") @('[WARN]')
-Test-Pre 'VMP waiting for a restart'         (Args3 EnablePending True True) 3 @("[WARN] $PEND", 'Restart Windows first') @($VIRT, '[INFO]')
-Test-Pre 'restart due and VT off'            (Args3 EnablePending False False) 3 @("[WARN] $VIRT", "[WARN] $PEND") @('[INFO]')
+Test-Pre 'VMP waiting for a restart'         (Args3 EnablePending True True) 4 @("[WARN] $PEND", 'Restart Windows first') @($VIRT, '[INFO]')
+Test-Pre 'restart due and VT off'            (Args3 EnablePending False False) 4 @("[WARN] $VIRT", "[WARN] $PEND") @('[INFO]')
 # Nothing could be read: no advice at all, rather than wrong advice.
 Test-Pre 'nothing readable'                  (Args3 Unknown Unknown Unknown) 0 @() @('[WARN]', '[INFO]')
 
@@ -42,6 +42,10 @@ Test-Pre 'nothing readable'                  (Args3 Unknown Unknown Unknown) 0 @
 $env:WSL_SETUP_PREFLIGHT_VMP = 'Disabled'; $env:WSL_SETUP_PREFLIGHT_HV = 'False'; $env:WSL_SETUP_PREFLIGHT_FW = 'False'
 try {
     Test-Pre 'env hooks' @() 3 @("[WARN] $VIRT", "[INFO] $VMPOFF") @()
+    # The other firmware value too: a machine whose real flag is "off" (the CI
+    # runners) would give the answer above even if the hook were ignored.
+    $env:WSL_SETUP_PREFLIGHT_FW = 'True'
+    Test-Pre 'env hooks, VT on' @() 0 @("[INFO] $VMPOFF") @('[WARN]')
 } finally {
     Remove-Item Env:WSL_SETUP_PREFLIGHT_VMP, Env:WSL_SETUP_PREFLIGHT_HV, Env:WSL_SETUP_PREFLIGHT_FW -ErrorAction SilentlyContinue
 }

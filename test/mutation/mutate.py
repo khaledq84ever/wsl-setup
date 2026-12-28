@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """mutate.py - mutation run for the helper scripts wsl-setup.bat ships: the
-six PowerShell helpers and the two shell scripts that run inside the distro.
+eight PowerShell helpers and the two shell scripts that run inside the distro.
 
 For each helper it plants one deliberate bug at a time (wrong exit code,
 inverted check, a dropped argument, a removed safety step ...), runs that
@@ -10,7 +10,7 @@ in the tests, not in the helper.
 
   python3 test/mutation/mutate.py                 all helpers
   python3 test/mutation/mutate.py wait install    only these (wait, install, list, status,
-                                                  diag, preflight, user, devtools)
+                                                  diag, preflight, resume, selfcheck, user, devtools)
 
 PWSH=... picks the PowerShell (default pwsh); PWSH=powershell runs it on
 Windows PowerShell 5.1, as the CI "mutation" job does. Mutants marked PS51
@@ -73,13 +73,22 @@ LIST = [
  ("duplicates kept", "        if ($seen.ContainsKey($name)) { continue }\n", ""),
  ("cmd-special characters left in the friendly name", " -replace '[!^|%\"]', '').Trim()", ").Trim()"),
  ("empty friendly name not replaced by the name", "        if (-not $friendly) { $friendly = $name }\n", ""),
- ("fields swapped", "'{0}|{1}' -f", "'{1}|{0}' -f"),
- ("cannot run wsl.exe: exit 2 -> exit 0", "$($_.Exception.Message)\")\n    exit 2\n", "$($_.Exception.Message)\")\n    exit 0\n"),
- ("no rows: exit 1 -> exit 0", ".Trim())\n    exit 1\n", ".Trim())\n    exit 0\n"),
- ("rows printed: exit 0 -> exit 1", "$r.Friendly }\nexit 0\n", "$r.Friendly }\nexit 1\n"),
+ ("fields swapped", "'{0}|{1}{2}' -f", "'{1}|{0}{2}' -f"),
+ ("cannot run wsl.exe: exit 2 -> exit 0", "$($_.Exception.Message)\")\n        exit 2\n", "$($_.Exception.Message)\")\n        exit 0\n"),
+ ("no rows: exit 1 -> exit 0", ".Trim())\n        exit 1\n", ".Trim())\n        exit 0\n"),
+ ("rows printed: exit 0 -> exit 1", "$r.Friendly, $mark\n}\nexit 0\n", "$r.Friendly, $mark\n}\nexit 1\n"),
  ("what wsl.exe said is not shown when there are no rows", "    [Console]::Error.WriteLine(($text -replace \"`0\", '').Trim())\n", ""),
  ("stderr of wsl.exe dropped", " + \"`n\" + (ConvertFrom-WslBytes $err.ToArray())", ""),
  ("timeout 100x longer", "$p.WaitForExit($TimeoutSec * 1000)", "$p.WaitForExit($TimeoutSec * 100000)"),
+ # The offline catalog and the installed marks also feed the one-click menu.
+ ("fallback branch disabled", "if ($Fallback) {", "if ($false) {"),
+ ("a cached catalog entry removed", "    'Ubuntu|Ubuntu',\n", ""),
+ ("recommended distro not moved", "if ($best) {", "if ($false) {"),
+ ("oldest Ubuntu recommended", "Sort-Object Name -Descending", "Sort-Object Name"),
+ ("no Debian when there is no Ubuntu", "$_.Name -eq 'Debian'", "$_.Name -eq 'NoSuchDistro'"),
+ ("installed lookup dropped", "if ($MarkInstalled) { $installed = @(Get-InstalledNames) }", "if ($false) { $installed = @(Get-InstalledNames) }"),
+ ("installed match made case-sensitive", "$installed -contains $r.Name", "$installed -ccontains $r.Name"),
+ ("every distro marked installed", "if ($installed.Count -gt 0 -and ($installed -contains $r.Name))", "if ($true)"),
 ]
 
 STATUS = [
@@ -137,6 +146,11 @@ DEVTOOLS = [
  ("existing [boot] ignored (second one added)", "elif [ -f \"$conf\" ] && grep -Eq '^[[:space:]]*\\[boot\\]' \"$conf\"; then", "elif false; then"),
  ("[boot] glued onto an unterminated last line", "nl=$'\\n'", "nl=''"),
  ("wsl.conf overwritten instead of appended", "| $SUDO tee -a \"$conf\" >/dev/null", "| $SUDO tee \"$conf\" >/dev/null"),
+ ("nvm installer run without the checksum", "elif ! sha256_ok \"$tmp\" \"$NVM_SHA256\"; then", "elif false; then"),
+ ("failed nvm download ignored", "    if ! fetch \"https://raw.githubusercontent.com", "    if fetch \"https://raw.githubusercontent.com"),
+ ("Docker repository not checked for this release", "if [ \"$code\" = 200 ]; then", "if true; then"),
+ ("no answer treated as no repository", "elif [ \"$code\" != 404 ]; then", "elif false; then"),
+ ("missing Docker key ignored", "Docker's signing key.\" >&2\n            return 1", "Docker's signing key.\" >&2"),
 ]
 
 DIAG = [
@@ -168,7 +182,6 @@ PREFLIGHT = [
  ("a running hypervisor no longer overrides the firmware flag", "if ($hv -ne 'True' -and $fw -eq 'False') {", "if ($fw -eq 'False') {"),
  ("an unreadable firmware flag counts as off", "if ($hv -ne 'True' -and $fw -eq 'False') {", "if ($hv -ne 'True' -and $fw -ne 'True') {"),
  ("virtualization off is no warning", "    $warn = $true\n    Say '[WARN]' Yellow @(\n        'Virtualization", "    Say '[WARN]' Yellow @(\n        'Virtualization"),
- ("restart due is no warning", "    $warn = $true\n    Say '[WARN]' Yellow @(\n        'Virtual Machine Platform was", "    Say '[WARN]' Yellow @(\n        'Virtual Machine Platform was"),
  ("restart due not recognised", "if ($vmp -eq 'EnablePending') {", "if ($vmp -eq 'NoSuchState') {"),
  ("DisablePending not treated as off", " -or $vmp -eq 'DisablePending') {", ") {"),
  ("VMP off not explained", "} elseif ($vmp -eq 'Disabled' -or", "} elseif ($vmp -eq 'NoSuchState' -or"),
@@ -180,6 +193,55 @@ PREFLIGHT = [
  ("first line of each message dropped", "    Write-Host (' ' + $lines[0])\n", "    Write-Host ''\n"),
  ("rest of each message dropped", "@($lines | Select-Object -Skip 1)", "@($lines | Select-Object -Skip 99)"),
  ("header dropped", "Write-Host 'Checking that this PC can run WSL 2 ...'\n", ""),
+ ("restart due exits 3 (no restart offered)", "if ($restartDue) { exit 4 }", "if ($restartDue) { exit 3 }"),
+ ("restart due never set", "    $restartDue = $true\n", ""),
+ ("restart due checked after the plain warning", "if ($restartDue) { exit 4 }\nif ($warn) { exit 3 }", "if ($warn) { exit 3 }\nif ($restartDue) { exit 4 }"),
+]
+
+RESUME = [
+ ("distro name not checked", "if ($Distro -cnotmatch '^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$') {", "if ($false) {"),
+ ("distro name check not anchored", "'^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$'", "'[A-Za-z0-9][A-Za-z0-9._-]{0,63}'"),
+ ("distro name check case-insensitive dash rule loosened", "'^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$'", "'^[A-Za-z0-9._-]{1,64}$'"),
+ ("% in path allowed", " -or $BatPath.Contains('%')", ""),
+ ("relative path allowed", " -or -not ($BatPath -match '^[A-Za-z]:\\\\|^\\\\\\\\')", ""),
+ ("no 260-character limit", "if ($cmd.Length -gt 260) {", "if ($false) {"),
+ ("limit off by one", "if ($cmd.Length -gt 260) {", "if ($cmd.Length -ge 260) {"),
+ ("outer quotes for cmd /c dropped", "+ '\" /c \"\"' + $BatPath", "+ '\" /c \"' + $BatPath"),
+ ("verb dropped from the entry", "$verb + $Distro + $ExtraArgs", "$Distro + $ExtraArgs"),
+ ("entry not removed when the restart fails", "if (-not $started) {\n    try { Remove-Entry } catch { }\n", "if (-not $started) {\n"),
+ ("failed restart exits 0", "'yourself, then run this tool again and pick the same distro.')\n    exit 1", "'yourself, then run this tool again and pick the same distro.')\n    exit 0"),
+ ("shutdown exit code ignored", "$started = ($LASTEXITCODE -eq 0)", "$started = $true"),
+ ("restart delay not passed", "/r /t $DelaySec /c", "/r /c"),
+ ("refusal exits 0", "                               'tool again and pick the same distro.'))\n    exit 1", "                               'tool again and pick the same distro.'))\n    exit 0"),
+ ("Clear does nothing", "if ($Action -eq 'Clear') {\n    try { Remove-Entry } catch { }", "if ($Action -eq 'Clear') {"),
+ ("WIN: Clear leaves the registry entry", "    Remove-ItemProperty -LiteralPath $RunOnceKey -Name $ValueName -ErrorAction SilentlyContinue\n", "\n"),
+ ("env hook for the store file ignored", "[string]$StoreFile = $env:WSL_SETUP_RUNONCE_FILE,", "[string]$StoreFile = '',"),
+ ("WIN: value written as ExpandString", "-PropertyType String -Force", "-PropertyType ExpandString -Force"),
+ ("WIN: entry written to the wrong key", "        'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\RunOnce' }),", "        'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Run' }),"),
+ ("OK message dropped", "Say '[OK]' Green @(", "$null = @("),
+ ("WIN: Auto mode writes /resume", "$verb = if ($Mode -eq 'Auto') { '/auto ' } else { '/resume ' }", "$verb = '/resume '"),
+ ("extra args dropped from the entry", "$Distro + $ExtraArgs + '\"'", "$Distro + '\"'"),
+ ("extra args not validated", "if ($ExtraArgs -and $ExtraArgs -notmatch '^( [A-Za-z0-9_./-]+)*$') {", "if ($false) {"),
+]
+
+SELFCHECK = [
+ ("distro answer not checked", "if ($r.Code -eq 0) { Show 'PASS' \"$Distro answers\" }", "if ($true) { Show 'PASS' \"$Distro answers\" }"),
+ ("account check not a failure", "else { Show 'FAIL' \"the account $User does not exist\" }", "else { Show 'WARN' \"the account $User does not exist\" }"),
+ ("node looked up in a non-interactive shell", "'bash', '-lic'", "'bash', '-lc'"),
+ ("PS51: stderr of a check is fatal", "    $ErrorActionPreference = 'Continue'\n", ""),
+ ("default user not compared", "if ($r.Code -eq 0 -and $r.Out -ceq $User) {", "if ($r.Code -eq 0) {"),
+ ("sudo failure is a failure", "else { Show 'WARN' \"sudo asks for a password", "else { Show 'FAIL' \"sudo asks for a password"),
+ ("systemd running not recognised", "$r.Out -ceq 'running'", "$r.Out -ceq 'no-such-state'"),
+ ("degraded ignored", "elseif ($r.Out -ceq 'degraded') {", "elseif ($false) {"),
+ ("/tools no still checks tools", "if ($Tools -eq 'yes') {", "if ($true) {"),
+ ("missing tool is only a warning", "else { Show 'FAIL' \"$name is missing or does not start\" }", "else { Show 'WARN' \"$name is missing or does not start\" }"),
+ ("docker run failure is a failure", "else { Show 'WARN' 'Docker is installed", "else { Show 'FAIL' 'Docker is installed"),
+ ("warnings counted as failures", "        'WARN' { $script:warned++ }", "        'WARN' { $script:failed++ }"),
+ ("failures counted as passes", "        default { $script:failed++ }", "        default { $script:passed++ }"),
+ ("summary hides failures", "+ $script:warned + ' warnings, ' + $script:failed + ' failed')\nif ($script:failed -gt 0)", "+ $script:warned + ' warnings, ' + $script:passed + ' failed')\nif ($script:failed -gt 0)"),
+ ("failed checks still exit 0", "if ($script:failed -gt 0) { exit 1 }", "if ($false) { exit 1 }"),
+ ("no-answer path does not stop", "    Write-Output (\"SELFCHECK|\" + $script:passed + ' passed, ' + $script:warned + ' warnings, ' + $script:failed + ' failed')\n    exit 1", "    Write-Output (\"SELFCHECK|\" + $script:passed + ' passed, ' + $script:warned + ' warnings, ' + $script:failed + ' failed')"),
+ ("docker hello-world skipped", "$r = Run @('-d', $Distro, '-u', $User, '--', 'docker', 'run', '--rm', 'hello-world')", "$r = @{ Code = 0; Out = '' }"),
 ]
 
 TARGETS = {
@@ -189,6 +251,8 @@ TARGETS = {
     "status":  ("wsl-status.ps1",     "wsl-status.tests.ps1",   STATUS),
     "diag":    ("diag.ps1",           "diag.tests.ps1",         DIAG),
     "preflight": ("preflight.ps1",    "preflight.tests.ps1",    PREFLIGHT),
+    "resume":  ("resume.ps1",         "resume.tests.ps1",       RESUME),
+    "selfcheck": ("selfcheck.ps1",   "selfcheck.tests.ps1",    SELFCHECK),
     "user":     ("setup-user.sh",      "run-tests.sh", USER),
     "devtools": ("setup-dev-tools.sh", "run-tests.sh", DEVTOOLS),
 }

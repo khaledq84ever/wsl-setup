@@ -124,5 +124,49 @@ Test-Pw 'abc' 'abd' 'ERR:MISMATCH'
 Test-Pw 'Abc' 'abc' 'ERR:MISMATCH'
 Test-Pw '' '' 'ERR:EMPTY'
 
+# ---- 4. /resume after a restart ----
+Write-Host '=== PS RESUME: distro-name check and /resume passed through elevation ==='
+$resumeRe = ([regex]::Match(($lines -join "`n"), 'set "CHK_RE=(\^\[A-Za-z0-9\][^"]*)"')).Groups[1].Value
+if (-not $resumeRe) { Bad 'could not find the /resume CHK_RE pattern in the .bat' }
+foreach ($v in 'Ubuntu', 'Ubuntu-24.04', 'kali-linux', 'FedoraLinux-42', 'openSUSE-Tumbleweed', 'a', ('a' * 64)) { Test-Match $resumeRe $v 0 }
+foreach ($v in '', '-x', '.x', 'a b', 'a&b', 'a|b', 'no/such', 'a"b', 'a!b', '%x%', ('a' * 65), "a`nb") { Test-Match $resumeRe $v 1 }
+# The same rule inside the elevation snippet, which runs before :MATCHRE can.
+# Start-Process is replaced by a function that prints what it was given.
+$elev = Find-Snippet 'WSL_SETUP_RESUME_ASKED'
+$stub = 'function Start-Process { param($FilePath, $Verb, $ErrorAction, $ArgumentList) ' +
+        '"file=$FilePath|verb=$Verb|args=" + (@($ArgumentList) -join '','') }; '
+function Test-Elev([string]$asked, [string]$distro, [string]$wantArgs, [string]$menu = '') {
+    $env:WSL_SETUP_SELF = 'C:\x\a & b!\wsl-setup.bat'
+    $env:WSL_SETUP_RESUME_ASKED = $asked; $env:WSL_SETUP_RESUME_DISTRO = $distro
+    $env:WSL_SETUP_MENU = $menu
+    $out = (& $pwshExe -NoProfile -Command ($stub + $elev) | Out-String).Trim()
+    $want = "file=C:\x\a & b!\wsl-setup.bat|verb=RunAs|args=$wantArgs"
+    if ($LASTEXITCODE -eq 0 -and $out -ceq $want) { Ok } else { Bad "elevation asked=[$asked] distro=[$distro]: [$out], want [$want]" }
+}
+Test-Elev ''  ''              ''
+Test-Elev ''  'Debian'        ''
+Test-Elev '1' 'Debian'        '/resume,Debian'
+Test-Elev '1' 'Ubuntu-24.04'  '/resume,Ubuntu-24.04'
+Test-Elev '1' ''              '/resume'
+Test-Elev '1' 'a&calc'        '/resume'
+Test-Elev '1' 'no such'       '/resume'
+# /menu must survive the UAC hop: a double-click starts un-elevated, and the
+# elevated copy must still open the classic menu instead of one-click.
+Test-Elev ''  ''              '/menu'                   '1'
+Test-Elev '1' 'Debian'        '/resume,Debian,/menu'    '1'
+# /auto must survive it too, with every option: RunOnce starts it un-elevated.
+function Test-ElevAuto([string]$distro, [string]$user, [string]$tools, [string]$noRestart, [string]$wantArgs) {
+    $env:AUTO_MODE = '1'; $env:AUTO_DISTRO = $distro; $env:AUTO_USER = $user
+    $env:AUTO_TOOLS = $tools; $env:AUTO_NORESTART = $noRestart
+    Test-Elev '' '' $wantArgs
+    Remove-Item Env:AUTO_MODE, Env:AUTO_DISTRO, Env:AUTO_USER, Env:AUTO_TOOLS, Env:AUTO_NORESTART -ErrorAction SilentlyContinue
+}
+Test-ElevAuto 'Debian' 'dev' 'yes' ''  '/auto,Debian,/user,dev,/tools,yes'
+Test-ElevAuto 'Debian' 'dev' 'no'  '1' '/auto,Debian,/user,dev,/tools,no,/no-restart-prompt'
+Test-ElevAuto 'a&calc' 'dev' 'yes' ''  '/auto,/user,dev,/tools,yes'
+Test-ElevAuto 'Debian' 'a&b' 'yes' ''  '/auto,Debian,/tools,yes'
+Test-ElevAuto 'Debian' 'dev' 'a&b' ''  '/auto,Debian,/user,dev,/tools,invalid'
+Remove-Item Env:WSL_SETUP_SELF, Env:WSL_SETUP_RESUME_ASKED, Env:WSL_SETUP_RESUME_DISTRO, Env:WSL_SETUP_MENU -ErrorAction SilentlyContinue
+
 Write-Host "PS RESULTS: $script:pass passed, $script:fail failed"
 exit ([int]($script:fail -ne 0))

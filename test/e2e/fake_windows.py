@@ -173,6 +173,12 @@ def fake_wsl(argv, env):
             d, names = s["default"], list(s["installed"])
         rows = "".join(f"{'*' if n == d else ' '} {n:<20}Stopped         2\r\n" for n in names)
         return out("  NAME                  STATE           VERSION\r\n" + rows)
+    if argv in (["-l", "-q"], ["--list", "--quiet"]):
+        # Older wsl.exe prints UTF-16 here too. list-distros.ps1 marks the
+        # rows that this list contains.
+        with Locked() as s:
+            names = list(s["installed"])
+        return ("".join(n + "\r\n" for n in names)).encode("utf-16-le"), b"", 0
     if argv and argv[0] == "--install":
         name = argv[argv.index("-d") + 1]
         # "install_fail" in the state: the download fails, with wsl.exe's
@@ -280,6 +286,37 @@ def fake_wsl(argv, env):
         except OSError:
             pass
         return out("")
+    # --- selfcheck.ps1's checks -------------------------------------------
+    if cmd[:2] == ["id", "-u"] and len(cmd) == 3:
+        want = cmd[2]
+        if want == "root" or want in users(root):
+            return out("1000\n")
+        return err(f"id: '{want}': no such user\n", 1)
+    if cmd[:2] == ["sudo", "-n"]:
+        with Locked() as s:
+            if s.get("sudo_needs_password"):
+                return err("sudo: a password is required\n", 1)
+        return out("")
+    if cmd[:4] == ["timeout", "60", "systemctl", "is-system-running"]:
+        with Locked() as s:
+            state = s.get("systemd", "running")
+        if state == "fail":
+            return err("System has not been booted with systemd\n", 1)
+        return out(state + "\n")
+    if cmd[:1] == ["bash"] and len(cmd) == 3 and cmd[1] == "-lic":
+        with Locked() as s:
+            missing = list(s.get("tools_missing", []))
+        for tool in ("node", "docker", "gh"):
+            if tool in cmd[2]:
+                if tool in missing:
+                    return err(f"{tool}: command not found\n", 127)
+                return out(tool + " version 1.0\n")
+        return out("\n")
+    if cmd[:1] == ["docker"]:
+        with Locked() as s:
+            if s.get("docker_broken"):
+                return err("Cannot connect to the Docker daemon\n", 1)
+        return out("hello\n")
     if cmd[:1] == ["bash"] and len(cmd) == 2 and cmd[1].startswith("/tmp/wsl_setup_devtools."):
         # Don't really install Node/Docker/gh. Prove the plumbing instead: the
         # script that arrived (after cp/sed) must be byte-identical
@@ -319,10 +356,21 @@ def fake_powershell(argv, env, stdin_lines):
         with Locked() as s:
             hit = n.lower() in [d.lower() for d in s["installed"]]
         return b"", b"", 0 if hit else 1
-    if "-Verb RunAs" in joined:
-        return b"", b"fake: elevation should not be needed (fltmc says admin)\n", 1
-
     args = list(argv)
+    elevate_log = None
+    if "RunAs" in joined:
+        # "not_admin" in the state: fltmc said "not elevated", so the .bat
+        # asks for elevation. Its real snippet runs, with Start-Process
+        # replaced by a function that records what would have been started.
+        with Locked() as s:
+            not_admin = s.get("not_admin")
+        if not not_admin:
+            return b"", b"fake: elevation should not be needed (fltmc says admin)\n", 1
+        k = args.index("-Command") + 1
+        args[k] = ("function Start-Process { param($FilePath, $Verb, $ErrorAction, $ArgumentList) "
+                   "[IO.File]::WriteAllText($env:E2E_ELEVATE_LOG, (ConvertTo-Json -Compress "
+                   "@{ file = $FilePath; verb = $Verb; args = @($ArgumentList | Where-Object { $_ }) })) }; " + args[k])
+        elevate_log = os.path.join(STATE, "elevate.json")
     pre = ""
     for k, a in enumerate(args):
         if k and args[k - 1] == "-File":
@@ -339,6 +387,8 @@ def fake_powershell(argv, env, stdin_lines):
         if k.upper() not in ("PATH", "HOME", "TEMP", "TMP", "PWD") and not k.startswith("="):
             child[k] = v
     child["PATH"] = os.path.join(HERE, "linuxbin") + ":" + os.environ["PATH"]
+    if elevate_log:
+        child["E2E_ELEVATE_LOG"] = elevate_log
     if stdin_lines is not None:
         p1, p2 = (stdin_lines + ["", ""])[:2]
         child["E2E_P1"], child["E2E_P2"] = p1, p2
@@ -371,7 +421,10 @@ def handle(reqdir):
         elif tool == "powershell":
             o, e, rc = fake_powershell(args, env, stdin_lines)
         elif tool == "fltmc":
-            o, e, rc = b"", b"", 0  # "we are elevated"
+            # "we are elevated" - unless the state says "not_admin"
+            with Locked() as s:
+                rc = 1 if s.get("not_admin") else 0
+            o, e = b"", b""
         else:
             o, e, rc = b"", f"fake: unknown tool {tool}\n".encode(), 127
     except Exception as ex:  # surface handler bugs in the test output

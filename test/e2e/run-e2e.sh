@@ -59,6 +59,7 @@ cp "$WORK/bin/wsl.exe" "$WORK/bin/powershell.exe"
 cp "$WORK/bin/wsl.exe" "$WORK/bin/fltmc.exe"
 
 pass=0; fail=0; FAIL_BEFORE=0
+APP=""   # set by each scenario; empty when E2E_ONLY skips them
 ok()  { pass=$((pass + 1)); }
 bad() { [ "${SKIPPED:-0}" = 1 ] && return 0; fail=$((fail + 1)); echo "  FAIL [$SCEN]: $1"; }
 
@@ -77,11 +78,17 @@ run_scenario() {
     E2E_STATE="$ST" python3 "$HERE/fake_windows.py" serve "$ST/req" &
     DAEMON=$!
     OUT="$ST/out.txt"
+    # E2E_ARGS: the .bat's own arguments, e.g. "/resume Debian". Every
+    # scenario drives the classic menu unless it says otherwise: /menu keeps
+    # the no-argument one-click flow out of the way. E2E_NOARGS=1 really
+    # starts it with no arguments (the one-click scenarios).
+    local EARGS=()
+    if [ -z "${E2E_NOARGS:-}" ]; then read -ra EARGS <<< "${E2E_ARGS-/menu}"; fi
     # Started by name from its own folder: `cmd /c "<full path>"` drops the
     # quotes when the path has an & in it (a double-click does not).
     ( cd "$APP"
       E2E_STATE="$ST" E2E_REQDIR="$(winpath "$ST/req")" WINEPATH="$(winpath "$WORK/bin")" \
-        python3 "$HERE/driver.py" "$OUT" "$ST/req" "$3" -- "$WINE" cmd /c wsl-setup.bat ) \
+        python3 "$HERE/driver.py" "$OUT" "$ST/req" "$3" -- "$WINE" cmd /c wsl-setup.bat "${EARGS[@]}" ) \
         || bad "driver: script did not follow the expected prompts (see console below)"
     kill "$DAEMON" 2>/dev/null; wait "$DAEMON" 2>/dev/null || true; DAEMON=""
     # strip ANSI colour codes and CRs for matching
@@ -98,7 +105,9 @@ end_scenario() {
 }
 has()    { grep -qF -- "$1" "$OUT" && ok || bad "console lacks: $1"; }
 hasnt()  { grep -qxF -- "$1" "$OUT" && bad "console has line: $1" || ok; }
-calls()  { python3 - "$ST/calls.jsonl" "$@" <<'PY'
+calls()  {
+    [ -f "$ST/calls.jsonl" ] || { echo skipped; return 0; }
+    python3 - "$ST/calls.jsonl" "$@" <<'PY'
 import json, sys
 calls = [json.loads(l) for l in open(sys.argv[1])]
 what = sys.argv[2]
@@ -130,8 +139,19 @@ PY
 PW='P@ss!w^rd %x% "q"'
 # JSON-quote the password once for the step lists.
 PWJ=$(python3 -c 'import json,sys; print(json.dumps(sys.argv[1]+"\n"+sys.argv[1]))' "$PW")
+PW_B64=$(printf '%s' "$PW" | base64 -w0)
 MENU='"Choose an option: "'; USER='"New Linux username: "'; KEY='"Press any key"'
 DEV='"[y/n]: "'
+OFFER='"Restart now and continue automatically? [y/n]: "'
+# resume.ps1's stand-ins: a file for the RunOnce entry, and a shutdown.exe
+# that records its arguments and exits with $E2E_SD_RC.
+FAKE_SD="$WORK/fake-shutdown"
+cat > "$FAKE_SD" <<'SD'
+#!/bin/sh
+printf '%s\n' "$@" > "$E2E_SD_LOG"
+exit "${E2E_SD_RC:-0}"
+SD
+chmod +x "$FAKE_SD"
 
 # NOTE: Wine's cmd.exe cannot print the menu entries themselves (it fails the
 # standard `for /l ... (1,1,!N!)` and `!NAME_%%i!` idioms that real cmd.exe
@@ -202,7 +222,9 @@ has 'WININET_E_NAME_NOT_RESOLVED'
 # No Store WSL answering --version, and Linux pwsh cannot ask Windows about
 # the WSL feature -> an honest "could not check", not a wrong claim.
 has '[INFO] Could not check whether WSL is installed - continuing anyway.'
-has 'Selected: Ubuntu - latest LTS   [wsl.exe --install -d Ubuntu]'
+# The shipped catalog, not a two-entry stopgap: the note says it is cached.
+has '[offline list, cached 2026-12-28]'
+has 'Selected: Ubuntu   [wsl.exe --install -d Ubuntu]'
 [ "$(calls installs)" = "Ubuntu" ] && ok || bad "installed [$(calls installs)], want Ubuntu"
 has 'Registration complete.'
 
@@ -241,14 +263,24 @@ for kind in reboot notready; do
     KEYFILE="$WORK/reboot-pending-$kind"
     if [ "$kind" = reboot ]; then
         : > "$KEYFILE"; WANT='Windows needs a restart to finish enabling WSL.'; UNWANTED='did not become ready'
+        # Offered to restart and continue automatically: declined here.
+        THEN="[$OFFER, \"n\"],"
     else
         WANT='Ubuntu 24.04 LTS did not become ready after 5 minutes.'; UNWANTED='Windows needs a restart'
+        THEN=""
     fi
     WSL_SETUP_WAIT_TIMEOUT=3 WSL_SETUP_WAIT_INTERVAL=1 WSL_SETUP_REBOOT_KEYS="$KEYFILE" \
+    WSL_SETUP_RUNONCE_FILE="$WORK/runonce-$kind" WSL_SETUP_SHUTDOWN_EXE="$FAKE_SD" E2E_SD_LOG="$WORK/sd-$kind" \
     run_scenario "wait-$kind" '{"installed":[],"online":"utf16","never_ready":true}' "[
       [$MENU, \"1\"], [$MENU, \"6\"], [$USER, \"dev\"], [\"@PASSWORD\", $PWJ],
-      [\"$WANT\", null], [$KEY, \"\"], [$MENU, \"0\"], [\"Done.\", null], [$KEY, \"\"]]"
+      [\"$WANT\", null], $THEN [$KEY, \"\"], [$MENU, \"0\"], [\"Done.\", null], [$KEY, \"\"]]"
     has "$WANT"
+    if [ "$kind" = reboot ]; then
+        [ ! -e "$WORK/runonce-$kind" ] && ok || bad "declined restart left a RunOnce entry"
+        [ ! -e "$WORK/sd-$kind" ] && ok || bad "declined restart ran shutdown"
+    else
+        grep -qF 'Restart now and continue automatically' "$OUT" && bad "restart offered although no restart is pending" || ok
+    fi
     grep -qF -- "$UNWANTED" "$OUT" && bad "console wrongly says: $UNWANTED" || ok
     [ "$(calls installs)" = "Ubuntu-24.04" ] && ok || bad "installed [$(calls installs)], want Ubuntu-24.04"
     [ "$(calls fwdcount)" = "0" ] && ok || bad "credentials forwarded to $(calls fwdcount) call(s) although the distro never started"
@@ -299,6 +331,355 @@ if [ "${SKIPPED:-0}" != 1 ]; then
     grep -qF 'New Linux username' "$OUT" && bad "asked for a username after n" || ok
     [ -z "$(calls installs)" ] && ok || bad "installed [$(calls installs)] after n"
 fi
+end_scenario
+
+# ---- Continue after a restart (resume.ps1 + /resume) ----
+APPW() { winpath "$APP/wsl-setup.bat"; }
+
+echo "=== E2E 9-restart: restart pending -> y -> RunOnce entry + restart, nothing kept ==="
+WSL_SETUP_WAIT_TIMEOUT=3 WSL_SETUP_WAIT_INTERVAL=1 WSL_SETUP_REBOOT_KEYS="$WORK/reboot-pending-reboot" \
+WSL_SETUP_RUNONCE_FILE="$WORK/runonce-y" WSL_SETUP_SHUTDOWN_EXE="$FAKE_SD" E2E_SD_LOG="$WORK/sd-y" \
+run_scenario "restart-y" '{"installed":[],"online":"utf16","never_ready":true}' "[
+  [$MENU, \"1\"], [$MENU, \"6\"], [$USER, \"dev\"], [\"@PASSWORD\", $PWJ],
+  [\"Windows needs a restart\", null], [$OFFER, \"x\"], [$OFFER, \"y\"],
+  [\"Windows restarts in 30 seconds.\", null], [$KEY, \"\"]]"
+if [ "${SKIPPED:-0}" != 1 ]; then
+    has 'The Linux username'
+    has '[OK] Windows restarts in 30 seconds. Save your open work now.'
+    has 'it continues with Ubuntu-24.04.'
+    [ "$(grep -o 'Restart now and continue automatically' "$OUT" | wc -l)" = 2 ] && ok || bad "a bad answer did not ask again"
+    WANT_ENTRY="\"C:\\windows\\System32\\cmd.exe\" /c \"\"$(APPW)\" /resume Ubuntu-24.04\""
+    GOT_ENTRY=$(cat "$WORK/runonce-y" 2>/dev/null || echo missing)
+    [ "$(printf '%s' "$GOT_ENTRY" | tr '[:upper:]' '[:lower:]')" = "$(printf '%s' "$WANT_ENTRY" | tr '[:upper:]' '[:lower:]')" ] && ok || bad "RunOnce entry [$GOT_ENTRY], want [$WANT_ENTRY]"
+    [ "$(tr '\n' '|' < "$WORK/sd-y" 2>/dev/null)" = "/r|/t|30|/c|WSL Setup will continue after the restart. Save your open work now.|" ] && ok || bad "shutdown got [$(tr '\n' '|' < "$WORK/sd-y" 2>/dev/null)]"
+    grep -qF -- "$PW" "$WORK/runonce-y" && bad "the password is in the RunOnce entry" || ok
+    [ "$(calls fwdcount)" = "0" ] && ok || bad "credentials forwarded to $(calls fwdcount) call(s)"
+    grep -qF 'Done.' "$OUT" && bad "went on to the menu instead of waiting for the restart" || ok
+fi
+end_scenario
+
+echo "=== E2E 9-restart-fail: Windows refuses the restart -> entry removed, menu back ==="
+WSL_SETUP_WAIT_TIMEOUT=3 WSL_SETUP_WAIT_INTERVAL=1 WSL_SETUP_REBOOT_KEYS="$WORK/reboot-pending-reboot" \
+WSL_SETUP_RUNONCE_FILE="$WORK/runonce-fail" WSL_SETUP_SHUTDOWN_EXE="$FAKE_SD" E2E_SD_LOG="$WORK/sd-fail" E2E_SD_RC=1 \
+run_scenario "restart-fail" '{"installed":[],"online":"utf16","never_ready":true}' "[
+  [$MENU, \"1\"], [$MENU, \"6\"], [$USER, \"dev\"], [\"@PASSWORD\", $PWJ],
+  [$OFFER, \"y\"], [\"Windows did not accept the restart\", null], [$KEY, \"\"],
+  [$MENU, \"0\"], [\"Done.\", null], [$KEY, \"\"]]"
+if [ "${SKIPPED:-0}" != 1 ]; then
+    [ -e "$WORK/sd-fail" ] && ok || bad "shutdown was not tried"
+    [ ! -e "$WORK/runonce-fail" ] && ok || bad "failed restart left the RunOnce entry"
+    grep -qF 'Windows restarts in' "$OUT" && bad "claimed a restart that did not happen" || ok
+fi
+end_scenario
+
+echo "=== E2E 9-preflight: VMP waits for a restart -> offered; n, then n -> menu ==="
+WSL_SETUP_PREFLIGHT_VMP=EnablePending WSL_SETUP_PREFLIGHT_HV=True WSL_SETUP_PREFLIGHT_FW=True \
+WSL_SETUP_RUNONCE_FILE="$WORK/runonce-pre" WSL_SETUP_SHUTDOWN_EXE="$FAKE_SD" E2E_SD_LOG="$WORK/sd-pre" \
+run_scenario "preflight-restart" '{"installed":[],"online":"utf16"}' "[
+  [$MENU, \"1\"], [$MENU, \"6\"], [$OFFER, \"n\"], [\"Continue anyway? [y/n]: \", \"n\"],
+  [$MENU, \"0\"], [\"Done.\", null], [$KEY, \"\"]]"
+if [ "${SKIPPED:-0}" != 1 ]; then
+    has '[WARN] Virtual Machine Platform was just turned on, and Windows has not'
+    has 'with Ubuntu 24.04 LTS. The Linux username'
+    grep -qF 'New Linux username' "$OUT" && bad "asked for a username after n" || ok
+    [ -z "$(calls installs)" ] && ok || bad "installed [$(calls installs)] after n"
+    [ ! -e "$WORK/sd-pre" ] && ok || bad "shutdown run although declined"
+fi
+end_scenario
+
+# After the restart: RunOnce starts "wsl-setup.bat /resume <Distro>".
+echo "=== E2E 10-resume: /resume Debian (registered) -> straight on, entry removed ==="
+printf 'stale entry' > "$WORK/runonce-res"
+E2E_ARGS="/resume Debian" WSL_SETUP_RUNONCE_FILE="$WORK/runonce-res" \
+run_scenario "resume" '{"installed":["Debian"],"online":"utf16"}' "[
+  [\"Continue setting up Debian now? [y/n]: \", \"maybe\"], [\"Continue setting up Debian now? [y/n]: \", \"y\"],
+  [$USER, \"dev\"], [\"@PASSWORD\", $PWJ],
+  [\"Registration complete.\", null], [$KEY, \"\"], [$DEV, \"n\"], [$MENU, \"0\"], [\"Done.\", null], [$KEY, \"\"]]"
+if [ "${SKIPPED:-0}" != 1 ]; then
+    has 'Continuing the setup after the restart.'
+    has '[OK] WSL is installed - version 2.6.1.0'
+    has 'Debian is already installed - skipping install,'
+    [ ! -e "$WORK/runonce-res" ] && ok || bad "the RunOnce entry was not removed at start"
+    [ -z "$(calls installs)" ] && ok || bad "installed [$(calls installs)]"
+    [ "$(cat "$ST/root-Debian/chpasswd.log" 2>/dev/null)" = "dev:$PW" ] && ok || bad "chpasswd [$(cat "$ST/root-Debian/chpasswd.log" 2>/dev/null)]"
+    n=$(grep -c '"--list", "--online"' "$ST/calls.jsonl" || true)
+    [ "$n" = "0" ] && ok || bad "online list fetched $n times for a registered distro"
+    [ "$(calls leak)" = "ok" ] && ok || bad "credential forwarding: $(calls leak)"
+fi
+end_scenario
+
+echo "=== E2E 10-resume-new: /resume Ubuntu-24.04 (not registered) -> name from the list, installs ==="
+E2E_ARGS="/resume ubuntu-24.04" \
+run_scenario "resume-new" '{"installed":[],"online":"utf16"}' "[
+  [\"Continue setting up Ubuntu 24.04 LTS now? [y/n]: \", \"y\"],
+  [$USER, \"dev\"], [\"@PASSWORD\", $PWJ],
+  [\"Registration complete.\", null], [$KEY, \"\"], [$DEV, \"n\"], [$MENU, \"0\"], [\"Done.\", null], [$KEY, \"\"]]"
+if [ "${SKIPPED:-0}" != 1 ]; then
+    has 'Selected: Ubuntu 24.04 LTS   [wsl.exe --install -d Ubuntu-24.04]'
+    has 'Checking that this PC can run WSL 2 ...'
+    [ "$(calls installs)" = "Ubuntu-24.04" ] && ok || bad "installed [$(calls installs)], want Ubuntu-24.04 (list spelling)"
+fi
+end_scenario
+
+echo "=== E2E 10-resume-n: /resume Debian, n -> main menu, nothing asked ==="
+E2E_ARGS="/resume Debian" \
+run_scenario "resume-n" '{"installed":["Debian"],"online":"utf16"}' "[
+  [\"Continue setting up Debian now? [y/n]: \", \"n\"], [$MENU, \"0\"], [\"Done.\", null], [$KEY, \"\"]]"
+if [ "${SKIPPED:-0}" != 1 ]; then
+    grep -qF 'New Linux username' "$OUT" && bad "asked for a username after n" || ok
+    [ ! -e "$ST/root-Debian/chpasswd.log" ] && ok || bad "account touched after n"
+fi
+end_scenario
+
+for kind in unknown badname; do
+    if [ "$kind" = unknown ]; then A="/resume NoSuchDistro"; WANT='is not installed and not in the list of distros'
+    else A="/resume no/such"; WANT='The restart did not leave a distro name to continue with'; fi
+    echo "=== E2E 10-resume-$kind: $A -> says so, distro list instead ==="
+    E2E_ARGS="$A" \
+    run_scenario "resume-$kind" '{"installed":[],"online":"utf16"}' "[
+      [\"$WANT\", null], [$KEY, \"\"], [$MENU, \"0\"], [$MENU, \"0\"], [\"Done.\", null], [$KEY, \"\"]]"
+    if [ "${SKIPPED:-0}" != 1 ]; then
+        has "$WANT"
+        [ -z "$(calls installs)" ] && ok || bad "installed [$(calls installs)]"
+        grep -qF 'Continue setting up' "$OUT" && bad "offered to continue with a bad name" || ok
+        # Only ever a plain name reaches wsl.exe or the registry lookup.
+        grep -qF 'no/such' "$ST/calls.jsonl" && bad "the bad name reached wsl.exe" || ok
+    fi
+    end_scenario
+done
+
+# Not elevated: RunOnce starts the tool without admin rights. /resume and a
+# plain distro name go along to the elevated copy; anything else does not.
+for kind in plain resume badname auto auto-bad; do
+    case $kind in
+        plain)   A="";                 WANT_ARGS="[]" ;;
+        resume)  A="/resume Debian";   WANT_ARGS='["/resume", "Debian"]' ;;
+        badname) A="/resume no/such";  WANT_ARGS='["/resume"]' ;;
+        auto)    A="/auto Debian /user dev /tools no /no-restart-prompt"
+                 WANT_ARGS='["/auto", "Debian", "/user", "dev", "/tools", "no", "/no-restart-prompt"]' ;;
+        auto-bad) A="/auto Debian /user Bad.Name /tools maybe"
+                 WANT_ARGS='["/auto", "Debian", "/tools", "invalid"]' ;;
+    esac
+    echo "=== E2E 11-elevate-$kind: not admin, args [$A] -> elevated copy gets $WANT_ARGS ==="
+    E2E_ARGS="$A" run_scenario "elevate-$kind" '{"installed":[],"not_admin":true}' "[]"
+    if [ "${SKIPPED:-0}" != 1 ]; then
+        has 'This tool needs Administrator rights. Requesting elevation...'
+        GOT=$(python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); a=d["args"]; a=a if isinstance(a,list) else [a]; print(d["verb"], d["file"].lower().endswith("wsl-setup.bat"), json.dumps(a))' "$ST/elevate.json" 2>/dev/null || echo missing)
+        [ "$GOT" = "RunAs True $WANT_ARGS" ] && ok || bad "elevation got [$GOT], want [RunAs True $WANT_ARGS]"
+        grep -qF 'Administrator rights were not granted' "$OUT" && bad "reported elevation as refused" || ok
+    fi
+    end_scenario
+done
+
+# ---- /list and /auto: no menus, no prompts ----
+echo "=== E2E 12-help: /help prints the options once and exits ==="
+E2E_ARGS="/help" run_scenario "help" '{"installed":[],"online":"utf16"}' "[]"
+if [ "${SKIPPED:-0}" != 1 ]; then
+    has 'Linux account for /auto (required)'
+    has 'install Node, Docker and GitHub CLI (default yes)'
+    has 'a Windows restart is needed, 1 something failed.'
+    grep -qF 'Choose an option' "$OUT" && bad "opened the menu instead of exiting" || ok
+fi
+end_scenario
+
+echo "=== E2E 12-list: /list prints the live distro list and exits ==="
+E2E_ARGS="/list" run_scenario "list" '{"installed":[],"online":"utf16"}' "[]"
+if [ "${SKIPPED:-0}" != 1 ]; then
+    has 'Distros "wsl --list --online" offers:'
+    has 'Ubuntu-24.04   Ubuntu 24.04 LTS'
+    has 'Debian   Debian GNU/Linux'
+    grep -qF 'Choose an option' "$OUT" && bad "opened the menu instead of exiting" || ok
+fi
+end_scenario
+
+echo "=== E2E 12-auto: /auto Ubuntu-24.04 /user dev /tools no -> setup + self-check ==="
+E2E_ARGS="/auto Ubuntu-24.04 /user dev /tools no" WSL_SETUP_PASS_B64="$PW_B64" \
+run_scenario "auto" '{"installed":[],"online":"utf16"}' "[]"
+if [ "${SKIPPED:-0}" != 1 ]; then
+    has 'Automatic setup: Ubuntu-24.04'
+    has 'Selected: Ubuntu 24.04 LTS (Ubuntu-24.04)'
+    [ "$(calls installs)" = "Ubuntu-24.04" ] && ok || bad "installed [$(calls installs)]"
+    [ "$(cat "$ST/root-Ubuntu-24.04/chpasswd.log" 2>/dev/null)" = "dev:$PW" ] && ok || bad "chpasswd got [$(cat "$ST/root-Ubuntu-24.04/chpasswd.log" 2>/dev/null)]"
+    grep -qx 'default=dev' "$ST/root-Ubuntu-24.04/etc/wsl.conf" 2>/dev/null && ok || bad "wsl.conf default=dev missing"
+    has 'Verifying the setup'
+    has '[OK] Ubuntu-24.04 answers'
+    has '[OK] the account dev exists'
+    has '[OK] wsl opens as dev'
+    has '[OK] passwordless sudo works for dev'
+    has '[OK] systemd is running'
+    has '5 passed, 0 warnings, 0 failed'
+    has 'Automatic setup finished and every check passed.'
+    grep -qF 'Press any key' "$OUT" && bad "auto mode waited for a key" || ok
+    grep -qF 'Node, Docker, GitHub CLI?' "$OUT" && bad "auto mode asked about dev tools" || ok
+    [ "$(calls leak)" = "ok" ] && ok || bad "credential forwarding: $(calls leak)"
+fi
+end_scenario
+
+echo "=== E2E 12-auto-tools: /auto with dev tools (default) -> node, docker, gh checked ==="
+E2E_ARGS="/auto Ubuntu-24.04 /user dev" WSL_SETUP_PASS_B64="$PW_B64" \
+run_scenario "auto-tools" '{"installed":[],"online":"utf16"}' "[]"
+if [ "${SKIPPED:-0}" != 1 ]; then
+    has '[OK] Dev-tools setup finished.'
+    has '[OK] node answers'
+    has '[OK] docker answers'
+    has '[OK] gh answers'
+    has '[OK] Docker can run a container'
+    has '9 passed, 0 warnings, 0 failed'
+    DT=$(python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print(d["user"], d["same"])' "$ST/devtools.json" 2>/dev/null || echo missing)
+    [ "$DT" = "dev True" ] && ok || bad "dev tools run: [$DT]"
+fi
+end_scenario
+
+echo "=== E2E 12-auto-missing-tool: node missing -> [FAIL] and not a success message ==="
+E2E_ARGS="/auto Ubuntu-24.04 /user dev" WSL_SETUP_PASS_B64="$PW_B64" \
+run_scenario "auto-missing" '{"installed":[],"online":"utf16","tools_missing":["node"]}' "[]"
+if [ "${SKIPPED:-0}" != 1 ]; then
+    has '[FAIL] node is missing or does not start'
+    has 'The self-check found problems'
+    grep -qF 'every check passed' "$OUT" && bad "claimed success with a failed check" || ok
+fi
+end_scenario
+
+echo "=== E2E 12-auto-warn: Docker cannot run a container -> warnings, not 'every check passed' ==="
+E2E_ARGS="/auto Ubuntu-24.04 /user dev" WSL_SETUP_PASS_B64="$PW_B64" \
+run_scenario "auto-warn" '{"installed":[],"online":"utf16","docker_broken":true}' "[]"
+if [ "${SKIPPED:-0}" != 1 ]; then
+    has '8 passed, 1 warnings, 0 failed'
+    has '[WARN] Every check passed, with the warnings above.'
+    grep -qF 'Automatic setup finished and every check passed' "$OUT" && bad "claimed a clean result despite a warning" || ok
+fi
+end_scenario
+
+echo "=== E2E 12-auto-restart: restart pending, /no-restart-prompt -> says so, no restart ==="
+: > "$WORK/reboot-pending-auto"
+WSL_SETUP_WAIT_TIMEOUT=3 WSL_SETUP_WAIT_INTERVAL=1 WSL_SETUP_REBOOT_KEYS="$WORK/reboot-pending-auto" \
+WSL_SETUP_RUNONCE_FILE="$WORK/runonce-auto" WSL_SETUP_SHUTDOWN_EXE="$FAKE_SD" E2E_SD_LOG="$WORK/sd-auto" \
+E2E_ARGS="/auto Ubuntu-24.04 /user dev /tools no /no-restart-prompt" WSL_SETUP_PASS_B64="$PW_B64" \
+run_scenario "auto-restart" '{"installed":[],"online":"utf16","never_ready":true}' "[]"
+if [ "${SKIPPED:-0}" != 1 ]; then
+    has 'Restart Windows, then run the same /auto command again.'
+    [ ! -e "$WORK/runonce-auto" ] && ok || bad "scheduled a restart despite /no-restart-prompt"
+    [ ! -e "$WORK/sd-auto" ] && ok || bad "ran shutdown despite /no-restart-prompt"
+    grep -qF 'Verifying the setup' "$OUT" && bad "ran the self-check without a distro" || ok
+    grep -qF 'Press any key' "$OUT" && bad "auto mode waited for a key" || ok
+fi
+end_scenario
+
+echo "=== E2E 12-auto-reboot: restart pending -> RunOnce entry with the same /auto command + restart ==="
+WSL_SETUP_WAIT_TIMEOUT=3 WSL_SETUP_WAIT_INTERVAL=1 WSL_SETUP_REBOOT_KEYS="$WORK/reboot-pending-auto" \
+WSL_SETUP_RUNONCE_FILE="$WORK/runonce-auto-y" WSL_SETUP_SHUTDOWN_EXE="$FAKE_SD" E2E_SD_LOG="$WORK/sd-auto-y" \
+E2E_ARGS="/auto Ubuntu-24.04 /user dev /tools no" WSL_SETUP_PASS_B64="$PW_B64" \
+run_scenario "auto-reboot" '{"installed":[],"online":"utf16","never_ready":true}' "[]"
+if [ "${SKIPPED:-0}" != 1 ]; then
+    has '[OK] Windows restarts in 30 seconds. Save your open work now.'
+    grep -qF 'Could not schedule the restart' "$OUT" && bad "could not schedule its own restart" || ok
+    GOT_ENTRY=$(cat "$WORK/runonce-auto-y" 2>/dev/null || echo missing)
+    case "$GOT_ENTRY" in *'" /auto Ubuntu-24.04 /user dev /tools no"') ok ;; *) bad "RunOnce entry [$GOT_ENTRY] does not repeat the /auto command" ;; esac
+    grep -qF -e "$PW" -e "$PW_B64" "$WORK/runonce-auto-y" 2>/dev/null && bad "the password is in the RunOnce entry" || ok
+    [ -s "$WORK/sd-auto-y" ] && ok || bad "shutdown was not run"
+    grep -qF 'Press any key' "$OUT" && bad "auto mode waited for a key" || ok
+fi
+end_scenario
+
+echo "=== E2E 12-auto-badname: /auto Nope-42 -> clear error, nothing installed ==="
+E2E_ARGS="/auto Nope-42 /user dev /tools no" WSL_SETUP_PASS_B64="$PW_B64" \
+run_scenario "auto-badname" '{"installed":[],"online":"utf16"}' "[]"
+if [ "${SKIPPED:-0}" != 1 ]; then
+    has 'Nope-42 is not offered by wsl --list --online'
+    [ -z "$(calls installs)" ] && ok || bad "installed [$(calls installs)]"
+fi
+end_scenario
+
+echo "=== E2E 12-auto-nouser: /auto without /user -> clear error ==="
+E2E_ARGS="/auto Debian" WSL_SETUP_PASS_B64="$PW_B64" \
+run_scenario "auto-nouser" '{"installed":[],"online":"utf16"}' "[]"
+if [ "${SKIPPED:-0}" != 1 ]; then
+    has '/auto needs /user'
+    [ -z "$(calls installs)" ] && ok || bad "installed [$(calls installs)]"
+    grep -qF 'New Linux username' "$OUT" && bad "asked for a username" || ok
+fi
+end_scenario
+
+echo "=== E2E 13-oneclick: no args = the one-click flow (Enter, user, password, done) ==="
+E2E_NOARGS=1 run_scenario oneclick '{"installed":[],"online":"utf16"}' "[
+  [\"Install which distro [1]: \", \"\"],
+  [$USER, \"dev\"], [\"@PASSWORD\", $PWJ],
+  [\"Press Enter to start, or type n to cancel: \", \"\"],
+  [\"Registration complete.\", null], [\"Running setup-dev-tools.sh\", null],
+  [\"Dev-tools setup finished.\", null], [\"Setup finished and every check passed.\", null],
+  [\"Setup finished. What next?\", null], [$MENU, \"0\"], [\"Done.\", null], [$KEY, \"\"]]"
+has 'This takes a Windows PC from nothing to a working WSL dev box'
+has 'Recommended: 1.  Ubuntu'
+has 'Installing Ubuntu with dev tools for user "dev"'
+has 'Press Enter to accept it, type another number, or 0 for the'
+has 'classic menu.'
+has 'Setup finished and every check passed.'
+has '[OK] User "dev" is registered in Ubuntu'
+has '[OK] Dev-tools setup finished.'
+has 'Default Distribution: Ubuntu'
+[ "$(calls installs)" = "Ubuntu" ] && ok || bad "installed [$(calls installs)], want Ubuntu"
+[ "$(calls setdefault)" = "Ubuntu" ] && ok || bad "default [$(calls setdefault)]"
+end_scenario
+
+echo "=== E2E 13-oneclick-menu: typing 0 at the distro prompt returns to the classic menu ==="
+E2E_NOARGS=1 run_scenario oneclick-menu '{"installed":[],"online":"utf16"}' "[
+  [\"Install which distro [1]: \", \"0\"],
+  [$MENU, \"0\"], [\"Done.\", null], [$KEY, \"\"]]"
+has '1.  Install a Linux distro'
+has '0.  Exit'
+[ -z "$(calls installs)" ] && ok || bad "typing 0 installed [$(calls installs)]"
+end_scenario
+
+echo "=== E2E 13-oneclick-offline: no live list -> full fallback catalog, still works ==="
+E2E_NOARGS=1 run_scenario oneclick-offline '{"installed":[],"online":"fail"}' "[
+  [\"Install which distro [1]: \", \"\"],
+  [$USER, \"dev\"], [\"@PASSWORD\", $PWJ],
+  [\"Press Enter to start, or type n to cancel: \", \"\"],
+  [\"Registration complete.\", null], [\"Running setup-dev-tools.sh\", null],
+  [\"Dev-tools setup finished.\", null], [\"Setup finished and every check passed.\", null],
+  [\"Setup finished. What next?\", null], [$MENU, \"0\"], [\"Done.\", null], [$KEY, \"\"]]"
+has '[offline list, cached 2026-12-28]'
+has 'Recommended: 1.  Ubuntu'
+has '1.  Ubuntu'
+[ "$(calls installs)" = "Ubuntu" ] && ok || bad "installed [$(calls installs)], want Ubuntu"
+end_scenario
+
+echo "=== E2E 13-oneclick-cancel: n at the summary -> nothing installed ==="
+E2E_NOARGS=1 run_scenario oneclick-cancel '{"installed":[],"online":"utf16"}' "[
+  [\"Install which distro [1]: \", \"\"],
+  [$USER, \"dev\"], [\"@PASSWORD\", $PWJ],
+  [\"Press Enter to start, or type n to cancel: \", \"n\"],
+  [$MENU, \"0\"], [\"Done.\", null], [$KEY, \"\"]]"
+has 'Nothing was installed.'
+[ -z "$(calls installs)" ] && ok || bad "cancel installed [$(calls installs)]"
+[ "$(calls fwdcount)" = "0" ] && ok || bad "cancel still forwarded credentials to $(calls fwdcount) call(s)"
+end_scenario
+
+echo "=== E2E 13-oneclick-warn: preflight warning prints and continues, no question ==="
+WSL_SETUP_PREFLIGHT_VMP=Disabled WSL_SETUP_PREFLIGHT_HV=False WSL_SETUP_PREFLIGHT_FW=False E2E_NOARGS=1 \
+run_scenario oneclick-warn '{"installed":[],"online":"utf16"}' "[
+  [\"Install which distro [1]: \", \"\"],
+  [$USER, \"dev\"], [\"@PASSWORD\", $PWJ],
+  [\"Press Enter to start, or type n to cancel: \", \"\"],
+  [\"Registration complete.\", null], [\"Running setup-dev-tools.sh\", null],
+  [\"Setup finished. What next?\", null], [$MENU, \"0\"], [\"Done.\", null], [$KEY, \"\"]]"
+has "[WARN] Virtualization is turned off in this PC's BIOS/UEFI setup."
+grep -qF 'Continue anyway?' "$OUT" && bad "one-click asked the preflight question" || ok
+[ "$(calls installs)" = "Ubuntu" ] && ok || bad "installed [$(calls installs)] after a warning"
+end_scenario
+
+echo "=== E2E 13-oneclick-restart: pending restart -> short countdown, then install ==="
+WSL_SETUP_PREFLIGHT_VMP=EnablePending WSL_SETUP_PREFLIGHT_HV=True WSL_SETUP_PREFLIGHT_FW=True \
+WSL_SETUP_COUNTDOWN=1 E2E_NOARGS=1 \
+run_scenario oneclick-restart '{"installed":[],"online":"utf16"}' "[
+  [\"Install which distro [1]: \", \"\"], [\"Continuing in 1 seconds.\", null],
+  [$USER, \"dev\"], [\"@PASSWORD\", $PWJ],
+  [\"Press Enter to start, or type n to cancel: \", \"\"],
+  [\"Registration complete.\", null], [\"Running setup-dev-tools.sh\", null],
+  [\"Setup finished. What next?\", null], [$MENU, \"0\"], [\"Done.\", null], [$KEY, \"\"]]"
+has 'Continuing in 1 seconds.'
+grep -qF 'Restart now and continue automatically?' "$OUT" && bad "one-click asked about restarting" || ok
+[ "$(calls installs)" = "Ubuntu" ] && ok || bad "installed [$(calls installs)] after a pending restart"
 end_scenario
 
 echo
