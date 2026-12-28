@@ -218,3 +218,31 @@ jobs:
           WSL_LEGACY_DISTRO: OracleLinux_9_5
         working-directory: test/e2e/windows
         run: python run_real_wsl.py
+
+  # What most people do: no options, Enter for the recommended distro.
+  real-wsl-oneclick:
+    name: Windows - real one-click Ubuntu with dev tools (no fakes)
+    runs-on: windows-2025
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: Vampire/setup-wsl@v7
+        continue-on-error: true
+        with:
+          distribution: Debian-13
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Install pywinpty
+        run: python -m pip install --disable-pip-version-check pywinpty
+
+      - name: wsl-setup.bat without options, then the first wsl
+        env:
+          E2E_WINDOWS_CI: "1"
+          E2E_STEP_TIMEOUT: "900"
+          WSL_ONECLICK_DISTRO: Ubuntu
+        working-directory: test/e2e/windows
+        run: python run_real_wsl.py
