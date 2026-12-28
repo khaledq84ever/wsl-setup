@@ -223,7 +223,7 @@ has 'WININET_E_NAME_NOT_RESOLVED'
 # the WSL feature -> an honest "could not check", not a wrong claim.
 has '[INFO] Could not check whether WSL is installed - continuing anyway.'
 # The shipped catalog, not a two-entry stopgap: the note says it is cached.
-has '[offline list, cached 2026-11-23]'
+has '[offline list, cached 2026-12-28]'
 has 'Selected: Ubuntu   [wsl.exe --install -d Ubuntu]'
 [ "$(calls installs)" = "Ubuntu" ] && ok || bad "installed [$(calls installs)], want Ubuntu"
 has 'Registration complete.'
@@ -540,6 +540,16 @@ if [ "${SKIPPED:-0}" != 1 ]; then
 fi
 end_scenario
 
+echo "=== E2E 12-auto-warn: Docker cannot run a container -> warnings, not 'every check passed' ==="
+E2E_ARGS="/auto Ubuntu-24.04 /user dev" WSL_SETUP_PASS_B64="$PW_B64" \
+run_scenario "auto-warn" '{"installed":[],"online":"utf16","docker_broken":true}' "[]"
+if [ "${SKIPPED:-0}" != 1 ]; then
+    has '8 passed, 1 warnings, 0 failed'
+    has '[WARN] Every check passed, with the warnings above.'
+    grep -qF 'Automatic setup finished and every check passed' "$OUT" && bad "claimed a clean result despite a warning" || ok
+fi
+end_scenario
+
 echo "=== E2E 12-auto-restart: restart pending, /no-restart-prompt -> says so, no restart ==="
 : > "$WORK/reboot-pending-auto"
 WSL_SETUP_WAIT_TIMEOUT=3 WSL_SETUP_WAIT_INTERVAL=1 WSL_SETUP_REBOOT_KEYS="$WORK/reboot-pending-auto" \
@@ -599,16 +609,16 @@ E2E_NOARGS=1 run_scenario oneclick '{"installed":[],"online":"utf16"}' "[
   [\"Dev-tools setup finished.\", null], [\"Setup finished and every check passed.\", null],
   [\"Setup finished. What next?\", null], [$MENU, \"0\"], [\"Done.\", null], [$KEY, \"\"]]"
 has 'This takes a Windows PC from nothing to a working WSL dev box'
-has 'Recommended: 1.  AlmaLinux OS 9'
-has 'Installing AlmaLinux OS 9 with dev tools for user "dev"'
+has 'Recommended: 1.  Ubuntu'
+has 'Installing Ubuntu with dev tools for user "dev"'
 has 'Press Enter to accept it, type another number, or 0 for the'
 has 'classic menu.'
 has 'Setup finished and every check passed.'
-has '[OK] User "dev" is registered in AlmaLinux OS 9'
+has '[OK] User "dev" is registered in Ubuntu'
 has '[OK] Dev-tools setup finished.'
-has 'Default Distribution: AlmaLinux-9'
-[ "$(calls installs)" = "AlmaLinux-9" ] && ok || bad "installed [$(calls installs)], want AlmaLinux-9"
-[ "$(calls setdefault)" = "AlmaLinux-9" ] && ok || bad "default [$(calls setdefault)]"
+has 'Default Distribution: Ubuntu'
+[ "$(calls installs)" = "Ubuntu" ] && ok || bad "installed [$(calls installs)], want Ubuntu"
+[ "$(calls setdefault)" = "Ubuntu" ] && ok || bad "default [$(calls setdefault)]"
 end_scenario
 
 echo "=== E2E 13-oneclick-menu: typing 0 at the distro prompt returns to the classic menu ==="
@@ -628,7 +638,7 @@ E2E_NOARGS=1 run_scenario oneclick-offline '{"installed":[],"online":"fail"}' "[
   [\"Registration complete.\", null], [\"Running setup-dev-tools.sh\", null],
   [\"Dev-tools setup finished.\", null], [\"Setup finished and every check passed.\", null],
   [\"Setup finished. What next?\", null], [$MENU, \"0\"], [\"Done.\", null], [$KEY, \"\"]]"
-has '[offline list, cached 2026-11-23]'
+has '[offline list, cached 2026-12-28]'
 has 'Recommended: 1.  Ubuntu'
 has '1.  Ubuntu'
 [ "$(calls installs)" = "Ubuntu" ] && ok || bad "installed [$(calls installs)], want Ubuntu"
@@ -655,7 +665,7 @@ run_scenario oneclick-warn '{"installed":[],"online":"utf16"}' "[
   [\"Setup finished. What next?\", null], [$MENU, \"0\"], [\"Done.\", null], [$KEY, \"\"]]"
 has "[WARN] Virtualization is turned off in this PC's BIOS/UEFI setup."
 grep -qF 'Continue anyway?' "$OUT" && bad "one-click asked the preflight question" || ok
-[ "$(calls installs)" = "AlmaLinux-9" ] && ok || bad "installed [$(calls installs)] after a warning"
+[ "$(calls installs)" = "Ubuntu" ] && ok || bad "installed [$(calls installs)] after a warning"
 end_scenario
 
 echo "=== E2E 13-oneclick-restart: pending restart -> short countdown, then install ==="
@@ -669,7 +679,7 @@ run_scenario oneclick-restart '{"installed":[],"online":"utf16"}' "[
   [\"Setup finished. What next?\", null], [$MENU, \"0\"], [\"Done.\", null], [$KEY, \"\"]]"
 has 'Continuing in 1 seconds.'
 grep -qF 'Restart now and continue automatically?' "$OUT" && bad "one-click asked about restarting" || ok
-[ "$(calls installs)" = "AlmaLinux-9" ] && ok || bad "installed [$(calls installs)] after a pending restart"
+[ "$(calls installs)" = "Ubuntu" ] && ok || bad "installed [$(calls installs)] after a pending restart"
 end_scenario
 
 echo

@@ -223,8 +223,8 @@ if defined ONECLICK goto ONECLICKSTART
 goto MENUFRESH
 
 REM --- One-click (no arguments): the whole setup with two typed answers ----
-REM  The recommended distro is the first one the list offers (Ubuntu in
-REM  Microsoft's list), preselected, so pressing Enter is a complete choice.
+REM  The recommended distro is entry 1 (list-distros.ps1 -RecommendedFirst
+REM  puts Ubuntu there), preselected, so pressing Enter is a complete choice.
 REM  0 or ? still reaches the classic menu. Everything else - account,
 REM  install, wait, dev tools, self-check - is the same engine the menu and
 REM  /auto use; there is no second install path to drift.
@@ -347,7 +347,10 @@ REM  decodes the raw bytes, copes with any intro length or language, and
 REM  prints NAME^|FRIENDLY lines. If it finds nothing, it shows what wsl.exe
 REM  said on stderr, which for /f does not capture.
 set "DISTROCOUNT=0"
-for /f "usebackq tokens=1,2,3 delims=|" %%D in (`powershell -NoProfile -ExecutionPolicy Bypass -File "!SELF_DIR!list-distros.ps1" -MarkInstalled`) do (
+REM  One-click recommends entry 1, so it asks for Ubuntu at the top.
+set "LISTARGS=-MarkInstalled"
+if defined ONECLICK set "LISTARGS=-MarkInstalled -RecommendedFirst"
+for /f "usebackq tokens=1,2,3 delims=|" %%D in (`powershell -NoProfile -ExecutionPolicy Bypass -File "!SELF_DIR!list-distros.ps1" !LISTARGS!`) do (
     set /a DISTROCOUNT+=1
     set "DISTRONAME_!DISTROCOUNT!=%%D"
     set "DISTROFRIENDLY_!DISTROCOUNT!=%%E"
@@ -365,10 +368,10 @@ if "!DISTROCOUNT!"=="0" (
     echo.
     echo %CLR_YELLOW%[WARN]%CLR_RESET% Could not read the live distro list from 'wsl.exe --list --online'.
     echo         Using the list Microsoft published when this tool was built
-    echo         ^([offline list, cached 2026-11-23]^) - it needs no network.
+    echo         ^([offline list, cached 2026-12-28]^) - it needs no network.
     echo.
     set "fallbackCount=0"
-    for /f "usebackq tokens=1,2,3 delims=|" %%D in (`powershell -NoProfile -ExecutionPolicy Bypass -File "!SELF_DIR!list-distros.ps1" -Fallback -MarkInstalled`) do (
+    for /f "usebackq tokens=1,2,3 delims=|" %%D in (`powershell -NoProfile -ExecutionPolicy Bypass -File "!SELF_DIR!list-distros.ps1" -Fallback !LISTARGS!`) do (
         set /a fallbackCount+=1
         set "DISTRONAME_!fallbackCount!=%%D"
         set "DISTROFRIENDLY_!fallbackCount!=%%E"
@@ -1144,6 +1147,8 @@ if defined checkFailed (
     echo %CLR_YELLOW%[WARN]%CLR_RESET% The self-check found problems - see [FAIL] above.
     echo        Your distro and account are set up; choose 3 in the main menu
     echo        to save a report if you need help.
+) else if defined checkWarned (
+    echo %CLR_YELLOW%[WARN]%CLR_RESET% Setup finished, with the warnings above.
 ) else (
     echo %CLR_GREEN%[OK]%CLR_RESET% Setup finished and every check passed.
 )
@@ -1157,6 +1162,7 @@ if defined checkFailed (
     echo         Run wsl-setup.bat without /auto and choose 3 to save a report.
     exit /b 1
 )
+if defined checkWarned set "AUTOWARN=1"
 if defined AUTOWARN (
     echo.
     echo %CLR_YELLOW%[WARN]%CLR_RESET% Every check passed, with the warnings above.
@@ -1172,9 +1178,16 @@ echo %CLR_CYAN%=========================================================%CLR_RES
 echo   Verifying the setup
 echo %CLR_CYAN%=========================================================%CLR_RESET%
 set "checkFailed="
+set "checkWarned="
+REM  The dev tools turned systemd on, which counts from the next start of the
+REM  distro: restart it, or Docker's service would not be running yet.
+if /i "!SELFCHECK_TOOLS!"=="yes" wsl.exe --terminate !selectedName! >nul 2>&1
 for /f "usebackq tokens=1,* delims=|" %%A in (`powershell -NoProfile -ExecutionPolicy Bypass -File "!SELF_DIR!selfcheck.ps1" -Distro "!selectedName!" -User "!SETUP_USER!" -Tools "!SELFCHECK_TOOLS!"`) do (
     if /i "%%A"=="PASS" echo   %CLR_GREEN%[OK]%CLR_RESET% %%B
-    if /i "%%A"=="WARN" echo   %CLR_YELLOW%[WARN]%CLR_RESET% %%B
+    if /i "%%A"=="WARN" (
+        echo   %CLR_YELLOW%[WARN]%CLR_RESET% %%B
+        set "checkWarned=1"
+    )
     if /i "%%A"=="FAIL" (
         echo   %CLR_RED%[FAIL]%CLR_RESET% %%B
         set "checkFailed=1"

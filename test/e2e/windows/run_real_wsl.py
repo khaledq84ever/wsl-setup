@@ -91,7 +91,7 @@ def run_bat(distro, round_name, dev_tools=False):
     print(f"=== REAL WSL {round_name}: wsl-setup.bat, {distro} "
           f"{'already registered' if was_installed else 'not installed yet'} ===", flush=True)
     num = menu_number(distro)
-    con = Console(["cmd.exe", "/c", os.path.join(REPO, "wsl-setup.bat")], REPO, dict(os.environ))
+    con = Console(["cmd.exe", "/c", os.path.join(REPO, "wsl-setup.bat"), "/menu"], REPO, dict(os.environ))
     dev = ([[DEV, "y"], ["Dev-tools setup finished.", None], [KEY, ""]] if dev_tools else [[DEV, "n"]])
     err = con.drive([
         [MENU, "1"], [MENU, num], [UPROMPT, USER], [PWD1, PW], [PWD2, PW],
@@ -167,6 +167,23 @@ def check_dev_tools(distro):
     check(f"default={USER}" in lines and "systemd=true" in lines, f"wsl.conf lost a key: {o!r}")
 
 
+def check_auto(distro):
+    """/auto on the distro set up above: the real self-check, with real tools."""
+    print(f"=== REAL WSL auto: /auto {distro} /user {USER}, then the self-check ===", flush=True)
+    con = Console(["cmd.exe", "/c", os.path.join(REPO, "wsl-setup.bat"), "/auto", distro, "/user", USER],
+                  REPO, dict(os.environ, WSL_SETUP_PASS_B64=base64.b64encode(PW.encode()).decode()))
+    err = con.drive([["Verifying the setup", None, 900]])
+    out = con.text()
+    tail = out[out.find("Verifying the setup"):] if err is None else out[-3000:]
+    print(tail, flush=True)   # always: which checks only warn on a real PC
+    check(err is None, f"driver: {err}")
+    for s in ("[OK] node answers", "[OK] docker answers", "[OK] gh answers", f"[OK] wsl opens as {USER}"):
+        check(s in tail, f"self-check lacks {s!r}")
+    check("[FAIL]" not in tail and "[ERROR]" not in tail, "the self-check failed a working distro")
+    check(KEY not in out, "auto mode waited for a key")
+    return out
+
+
 def check_launcher():
     """The shipped start.bat opens the default distro as the new user.
     (The runner is already admin, so its UAC branch is not exercised here.)"""
@@ -187,7 +204,7 @@ def check_diag(distro):
     for old in glob.glob(os.path.join(REPO, "wsl-setup-report-*.txt")):
         os.remove(old)
     env = dict(os.environ, WSL_SETUP_DIAG_NO_OPEN="1")
-    con = Console(["cmd.exe", "/c", os.path.join(REPO, "wsl-setup.bat")], REPO, env)
+    con = Console(["cmd.exe", "/c", os.path.join(REPO, "wsl-setup.bat"), "/menu"], REPO, env)
     err = con.drive([[MENU, "3"], ["Report saved: ", None, 300], [KEY, ""], [MENU, "0"], ["Done.", None], [KEY, ""]])
     out = con.text()
     check(err is None, f"diag driver: {err}")
@@ -223,6 +240,7 @@ def main():
             broke = broke or failed > before
         if broke:
             shown.append((rnd, out))
+    check_auto(distro)
     check_launcher()
     check_diag(distro)
     for rnd, out in shown:

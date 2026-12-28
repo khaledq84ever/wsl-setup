@@ -26,6 +26,11 @@ appears in `wsl.exe --list --quiet` (case-insensitive, like WSL itself). A
 failed lookup is not an error: it just means no marks, and the list still
 works. /list and the menu both use this.
 
+-RecommendedFirst moves the distro a beginner should get to the top, for the
+one-click flow: Ubuntu, else the newest Ubuntu-xx.yy, else Debian (the dev
+tools need apt). Microsoft's order is not a recommendation: it has started
+with other distros. None of these offered: the order stays.
+
 Exit codes: 0 = rows printed, 1 = no rows found, 2 = wsl.exe could not be
 run or timed out. On failure, what wsl.exe said goes to stderr, which
 `for /f` does not capture, so it shows on the console for the user.
@@ -38,7 +43,8 @@ param(
     [string]$WslArgs = '--list --online',
     [int]$TimeoutSec = 90,
     [switch]$Fallback,
-    [switch]$MarkInstalled
+    [switch]$MarkInstalled,
+    [switch]$RecommendedFirst
 )
 $ErrorActionPreference = 'Stop'
 
@@ -47,32 +53,31 @@ $ErrorActionPreference = 'Stop'
 # recommended entry is Ubuntu.
 $CachedCatalog = @(
     'Ubuntu|Ubuntu',
+    'Ubuntu-26.04|Ubuntu 26.04 LTS',
     'Ubuntu-24.04|Ubuntu 24.04 LTS',
     'Ubuntu-22.04|Ubuntu 22.04 LTS',
     'Ubuntu-20.04|Ubuntu 20.04 LTS',
-    'Ubuntu-24.04-ARM64|Ubuntu 24.04 LTS (ARM64)',
-    'Ubuntu-26.04|Ubuntu 26.04 LTS',
-    'Ubuntu-26.04-ARM64|Ubuntu 26.04 LTS (ARM64)',
-    'Debian|Debian GNU/Linux',
-    'Debian-13|Debian 13',
-    'kali-linux|Kali Linux Rolling',
-    'openSUSE-Leap-15.6|openSUSE Leap 15.6',
     'openSUSE-Tumbleweed|openSUSE Tumbleweed',
-    'SUSE-Linux-Enterprise-15-SP6|SUSE Linux Enterprise 15 SP6',
+    'openSUSE-Leap-16.1|openSUSE Leap 16.1',
+    'RLCPlus-9|Rocky Linux Plus 9 (CIQ)',
+    'RLCPlus-10|Rocky Linux Plus 10 (CIQ)',
     'SUSE-Linux-Enterprise-15-SP7|SUSE Linux Enterprise 15 SP7',
-    'FedoraLinux-42|Fedora Linux 42',
-    'FedoraLinux-43|Fedora Linux 43',
-    'FedoraLinux-44|Fedora Linux 44',
-    'OracleLinux_8_10|Oracle Linux 8.10',
-    'OracleLinux_9_5|Oracle Linux 9.5',
-    'OracleLinux_10_0|Oracle Linux 10.0',
+    'SUSE-Linux-Enterprise-16.1|SUSE Linux Enterprise 16.1',
+    'kali-linux|Kali Linux Rolling',
+    'Debian|Debian GNU/Linux',
     'AlmaLinux-8|AlmaLinux OS 8',
     'AlmaLinux-9|AlmaLinux OS 9',
+    'AlmaLinux-Kitten-10|AlmaLinux OS Kitten 10',
     'AlmaLinux-10|AlmaLinux OS 10',
-    'RockyLinux-8|Rocky Linux 8',
-    'RockyLinux-9|Rocky Linux 9',
-    'RockyLinux-10|Rocky Linux 10',
-    'archlinux|Arch Linux'
+    'archlinux|Arch Linux',
+    'FedoraLinux-45|Fedora Linux 45',
+    'FedoraLinux-44|Fedora Linux 44',
+    'eLxr|eLxr 12.12.0.0 GNU/Linux',
+    'AzureLinux-4|Azure Linux 4',
+    'OracleLinux_7_9|Oracle Linux 7.9',
+    'OracleLinux_8_10|Oracle Linux 8.10',
+    'OracleLinux_9_5|Oracle Linux 9.5',
+    'SUSE-Linux-Enterprise-15-SP6|SUSE Linux Enterprise 15 SP6'
 )
 
 function ConvertFrom-WslBytes([byte[]]$Bytes) {
@@ -176,6 +181,13 @@ if ($Fallback) {
         [Console]::Error.WriteLine(($text -replace "`0", '').Trim())
         exit 1
     }
+}
+
+if ($RecommendedFirst) {
+    $best = @($rows | Where-Object { $_.Name -eq 'Ubuntu' }) +
+            @($rows | Where-Object { $_.Name -match '^Ubuntu-\d+\.\d+$' } | Sort-Object Name -Descending) +
+            @($rows | Where-Object { $_.Name -eq 'Debian' }) | Select-Object -First 1
+    if ($best) { $rows = @($best) + @($rows | Where-Object { $_.Name -ne $best.Name }) }
 }
 
 $installed = @()

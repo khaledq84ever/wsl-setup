@@ -396,7 +396,7 @@ def main():
         # No --version answer: real Windows then asks for the WSL feature,
         # which is on for the runner -> the built-in-WSL line.
         check("[OK] WSL is installed - built-in Windows version" in out, "feature-based WSL check not shown")
-        check("[offline list, cached 2026-11-23]" in out, "offline catalog note missing")
+        check("[offline list, cached 2026-12-28]" in out, "offline catalog note missing")
         check("1.  Ubuntu" in out and "8.  Debian GNU/Linux" in out, "fallback menu not shown")
         check("Selected: Ubuntu   [wsl.exe --install -d Ubuntu]" in out, "wrong fallback selection")
         check(installs(st) == ["Ubuntu"], f"installed {installs(st)}")
@@ -620,11 +620,11 @@ def main():
             ["Setup finished. What next?", None], [MENU, "0"], ["Done.", None], [KEY, ""]],
             work, bindir, bash, args=())
         before = failed
-        check("Recommended: 1.  AlmaLinux OS 9" in out, "one-click recommendation missing")
-        check('Installing AlmaLinux OS 9 with dev tools for user "dev"' in out, "one-click summary missing")
-        check(installs(st) == ["AlmaLinux-9"], f"installed {installs(st)}")
-        check(read(os.path.join(st, "root-AlmaLinux-9", "chpasswd.log")).strip("\n") == "dev:" + PW, "account not set up")
-        check("[OK] User \"dev\" is registered in AlmaLinux OS 9." in out, "account was not confirmed")
+        check("Recommended: 1.  Ubuntu" in out, "one-click recommendation missing")
+        check('Installing Ubuntu with dev tools for user "dev"' in out, "one-click summary missing")
+        check(installs(st) == ["Ubuntu"], f"installed {installs(st)}")
+        check(read(os.path.join(st, "root-Ubuntu", "chpasswd.log")).strip("\n") == "dev:" + PW, "account not set up")
+        check("[OK] User \"dev\" is registered in Ubuntu." in out, "account was not confirmed")
         check("[OK] node answers" in out, "dev tools not checked")
         check("Setup finished and every check passed." in out, "no success line")
         check(leak(st) == "ok", "credential forwarding: " + leak(st))

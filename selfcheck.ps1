@@ -16,14 +16,15 @@ Checks, in order:
 
 Exit codes: 0 = no FAIL, 1 = at least one FAIL.
 
--WslExe exists for the test harness (test/selfcheck.tests.ps1); wsl-setup.bat
+-WslExe / -RetrySec exist for the test harness (test/selfcheck.tests.ps1); wsl-setup.bat
 uses the default. ASCII only: Windows PowerShell 5.1 reads this file.
 #>
 param(
     [Parameter(Mandatory)] [string]$Distro,
     [Parameter(Mandatory)] [string]$User,
     [ValidateSet('yes', 'no')] [string]$Tools = 'yes',
-    [string]$WslExe = 'wsl.exe'
+    [string]$WslExe = 'wsl.exe',
+    [double]$RetrySec = 2
 )
 $ErrorActionPreference = 'Stop'
 
@@ -42,11 +43,19 @@ function Show([string]$kind, [string]$message) {
 
 # Run one wsl.exe command. Returns its exit code and output.
 function Run([string[]]$Arguments) {
+    # Windows PowerShell 5.1 turns redirected stderr of a program into an
+    # error, which 'Stop' would make fatal - and bash -i always writes some.
+    $ErrorActionPreference = 'Continue'
     $out = (& $WslExe @Arguments 2>$null | Out-String).Trim()
     return @{ Code = $LASTEXITCODE; Out = $out }
 }
 
-$r = Run @('-d', $Distro, '-u', 'root', '--', 'true')
+# Right after wsl --terminate the distro can briefly be "not found": retry.
+for ($try = 1; $try -le 5; $try++) {
+    $r = Run @('-d', $Distro, '-u', 'root', '--', 'true')
+    if ($r.Code -eq 0) { break }
+    if ($try -lt 5) { Start-Sleep -Milliseconds ([int]($RetrySec * 1000)) }
+}
 if ($r.Code -eq 0) { Show 'PASS' "$Distro answers" }
 else {
     Show 'FAIL' "$Distro does not answer - wsl -d $Distro"
@@ -70,7 +79,8 @@ $r = Run @('-d', $Distro, '-u', $User, '--', 'sudo', '-n', 'true')
 if ($r.Code -eq 0) { Show 'PASS' "passwordless sudo works for $User" }
 else { Show 'WARN' "sudo asks for a password (safe, just less convenient)" }
 
-$r = Run @('-d', $Distro, '-u', 'root', '--', 'systemctl', 'is-system-running')
+# --wait: the distro has just started, so give systemd time to finish.
+$r = Run @('-d', $Distro, '-u', 'root', '--', 'timeout', '60', 'systemctl', 'is-system-running', '--wait')
 if ($r.Code -eq 0 -and $r.Out -ceq 'running') { Show 'PASS' 'systemd is running' }
 elseif ($r.Out -ceq 'degraded') { Show 'WARN' 'systemd is running but degraded' }
 else { Show 'WARN' 'systemd is not running (Docker may need it)' }
@@ -81,7 +91,9 @@ if ($Tools -eq 'yes') {
             @('docker', 'docker --version'),
             @('gh', 'gh --version'))) {
         $name = $t[0]
-        $r = Run @('-d', $Distro, '-u', $User, '--', 'bash', '-lc', $t[1])
+        # -i: nvm adds node to .bashrc, which Ubuntu and Debian skip in a
+        # shell that is not interactive.
+        $r = Run @('-d', $Distro, '-u', $User, '--', 'bash', '-lic', $t[1])
         if ($r.Code -eq 0) { Show 'PASS' "$name answers" }
         else { Show 'FAIL' "$name is missing or does not start" }
     }

@@ -297,13 +297,13 @@ def fake_wsl(argv, env):
             if s.get("sudo_needs_password"):
                 return err("sudo: a password is required\n", 1)
         return out("")
-    if cmd[:2] == ["systemctl", "is-system-running"]:
+    if cmd[:4] == ["timeout", "60", "systemctl", "is-system-running"]:
         with Locked() as s:
             state = s.get("systemd", "running")
         if state == "fail":
             return err("System has not been booted with systemd\n", 1)
         return out(state + "\n")
-    if cmd[:1] == ["bash"] and len(cmd) == 3 and cmd[1] == "-lc":
+    if cmd[:1] == ["bash"] and len(cmd) == 3 and cmd[1] == "-lic":
         with Locked() as s:
             missing = list(s.get("tools_missing", []))
         for tool in ("node", "docker", "gh"):

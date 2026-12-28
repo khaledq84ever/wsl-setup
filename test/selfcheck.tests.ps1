@@ -9,22 +9,24 @@ $tmp = New-TestDir 'selfcheck'
 # shellcheck disable=SC2016  # $FAIL_MATCH etc. belong to the fake, not to PS
 $fakeBody = @'
 all="$*"
+echo "bash: no job control in this shell" >&2
 if [ -n "$FAIL_MATCH" ]; then
   case "$all" in *"$FAIL_MATCH"*) exit 1;; esac
 fi
 case "$all" in
   *"whoami"*) printf '%s\n' "${WHOAMI_OUT:-dev}"; exit 0;;
   *"systemctl is-system-running"*) printf '%s\n' "${SYSTEMD_OUT:-running}"; exit 0;;
-  *"bash -lc node"*) printf 'v20.11.0\n'; exit 0;;
-  *"bash -lc docker"*) printf 'Docker version 27.0.1\n'; exit 0;;
-  *"bash -lc gh"*) printf 'gh version 2.40.0\n'; exit 0;;
+  *"bash -lc "*) exit 127;;   # .bashrc (nvm) is not read: nothing found
+  *"bash -lic node"*) printf 'v20.11.0\n'; exit 0;;
+  *"bash -lic docker"*) printf 'Docker version 27.0.1\n'; exit 0;;
+  *"bash -lic gh"*) printf 'gh version 2.40.0\n'; exit 0;;
 esac
 exit 0
 '@
 $fake = New-Fake 'wsl' $fakeBody
 
 function Test-Sc([string]$label, [string[]]$a, [int]$wantCode, [string[]]$want, [string[]]$unwanted) {
-    $r = Invoke-Script $sc (@('-WslExe', $fake) + $a)
+    $r = Invoke-Script $sc (@('-WslExe', $fake, '-RetrySec', '0') + $a)
     $out = $r.Out + $r.Err
     if ($r.Code -eq $wantCode) { Ok } else { Bad "${label}: exit $($r.Code), want $wantCode [$out]" }
     foreach ($w in $want) { if ($out.Contains($w)) { Ok } else { Bad "${label}: lacks [$w] [$out]" } }

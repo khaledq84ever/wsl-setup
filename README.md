@@ -9,7 +9,7 @@ Fully automatic WSL setup for a Windows PC. Run one `.bat` file, pick any distro
 ## Usage
 
 1. Clone or download this repo onto your Windows machine. Keep the files together: `wsl-setup.bat` needs `setup-user.sh`, `list-distros.ps1`, `install-distro.ps1`, `wait-distro.ps1`, `wsl-status.ps1`, `diag.ps1`, `preflight.ps1`, `resume.ps1`, `selfcheck.ps1` and `start.bat` next to it. It checks for all of them at startup and tells you which are missing.
-2. Run `wsl-setup.bat` (double-click it, or run from `cmd.exe`). With **no arguments** it starts in **one-click mode**: the first distro in the list is preselected (Ubuntu in Microsoft's list), so pressing Enter, typing a username and a password, then pressing Enter at the summary installs that distro **with dev tools** and checks the result — no other questions. Type another number to pick a different distro, or `0` (or `?`) for the classic menu, which stays exactly as before. `wsl-setup.bat /menu` starts at the classic menu directly. It self-elevates to Administrator via UAC, and every script it runs (`.ps1`, and `.sh` inside the distro) runs from that elevated window. Before the menu it checks whether **WSL itself** is installed and shows the result at the top: `[OK] WSL is installed - version 2.x` (or the built-in Windows version), or `[INFO] WSL is not installed yet` / `WSL was just turned on - restart Windows` (`wsl-status.ps1`). That line is just information — `wsl --install` sets WSL up either way. The main menu has four entries: **1. Install a Linux distro**, **2. Start WSL**, **3. Save a diagnostics report** and **0. Exit**. *Start WSL* installs nothing: it opens the distro you already have (it runs `start.bat`) and brings the menu back when you leave the shell. *Save a diagnostics report* is for asking for help (see below).
+2. Run `wsl-setup.bat` (double-click it, or run from `cmd.exe`). With **no arguments** it starts in **one-click mode**: Ubuntu is shown first and preselected (Debian if Ubuntu isn't offered: the dev tools need one of the two), so pressing Enter, typing a username and a password, then pressing Enter at the summary installs that distro **with dev tools** and checks the result — no other questions. Type another number to pick a different distro, or `0` (or `?`) for the classic menu, which stays exactly as before. `wsl-setup.bat /menu` starts at the classic menu directly. It self-elevates to Administrator via UAC, and every script it runs (`.ps1`, and `.sh` inside the distro) runs from that elevated window. Before the menu it checks whether **WSL itself** is installed and shows the result at the top: `[OK] WSL is installed - version 2.x` (or the built-in Windows version), or `[INFO] WSL is not installed yet` / `WSL was just turned on - restart Windows` (`wsl-status.ps1`). That line is just information — `wsl --install` sets WSL up either way. The main menu has four entries: **1. Install a Linux distro**, **2. Start WSL**, **3. Save a diagnostics report** and **0. Exit**. *Start WSL* installs nothing: it opens the distro you already have (it runs `start.bat`) and brings the menu back when you leave the shell. *Save a diagnostics report* is for asking for help (see below).
 3. Choose **1**, then pick a distro from the numbered list (`0` goes back) — built live from `wsl.exe --list --online`, so it's whatever Microsoft currently offers (Ubuntu, Debian, Fedora, Arch, openSUSE, Kali, AlmaLinux, Oracle Linux, and more), never a hardcoded list that goes stale. The list is read by `list-distros.ps1`, which handles both the UTF-16 output of older wsl.exe builds and the UTF-8 output of newer ones, any intro text, and localized headers. If the list can't be fetched at all (e.g. no network yet), you get the **full cached catalog** from when this tool was built (Ubuntu first, 27 entries, with the date shown in a `[offline list, cached ...]` note) instead of a two-entry stopgap, and the reason is shown before the menu. Distros already installed are marked `[installed]` in both the live and the offline list, and `/list` marks them too. See [Full WSL distro catalog](#full-wsl-distro-catalog-cached) below.
 4. Before it asks anything else, it checks whether the distro is already installed. If it isn't, `preflight.ps1` checks whether this PC can run WSL 2, and you're told in plain words if:
    - **Virtualization is off in the BIOS/UEFI** (and no hypervisor is running): you get the steps to turn on Intel VT-x / AMD-V (SVM), or nested virtualization in a VM. New distros can't start without it.
@@ -42,34 +42,33 @@ wsl.exe --list --verbose
 | Name | Friendly name |
 |---|---|
 | Ubuntu | Ubuntu |
+| Ubuntu-26.04 | Ubuntu 26.04 LTS |
 | Ubuntu-24.04 | Ubuntu 24.04 LTS |
 | Ubuntu-22.04 | Ubuntu 22.04 LTS |
 | Ubuntu-20.04 | Ubuntu 20.04 LTS |
-| Ubuntu-24.04-ARM64 | Ubuntu 24.04 LTS (ARM64) |
-| Ubuntu-26.04 | Ubuntu 26.04 LTS |
-| Ubuntu-26.04-ARM64 | Ubuntu 26.04 LTS (ARM64) |
-| Debian | Debian GNU/Linux |
-| Debian-13 | Debian 13 |
-| kali-linux | Kali Linux Rolling |
-| openSUSE-Leap-15.6 | openSUSE Leap 15.6 |
 | openSUSE-Tumbleweed | openSUSE Tumbleweed |
-| SUSE-Linux-Enterprise-15-SP6 | SUSE Linux Enterprise 15 SP6 |
+| openSUSE-Leap-16.1 | openSUSE Leap 16.1 |
+| RLCPlus-9 | Rocky Linux Plus 9 (CIQ) |
+| RLCPlus-10 | Rocky Linux Plus 10 (CIQ) |
 | SUSE-Linux-Enterprise-15-SP7 | SUSE Linux Enterprise 15 SP7 |
-| FedoraLinux-42 | Fedora Linux 42 |
-| FedoraLinux-43 | Fedora Linux 43 |
-| FedoraLinux-44 | Fedora Linux 44 |
-| OracleLinux_8_10 | Oracle Linux 8.10 |
-| OracleLinux_9_5 | Oracle Linux 9.5 |
-| OracleLinux_10_0 | Oracle Linux 10.0 |
+| SUSE-Linux-Enterprise-16.1 | SUSE Linux Enterprise 16.1 |
+| kali-linux | Kali Linux Rolling |
+| Debian | Debian GNU/Linux |
 | AlmaLinux-8 | AlmaLinux OS 8 |
 | AlmaLinux-9 | AlmaLinux OS 9 |
+| AlmaLinux-Kitten-10 | AlmaLinux OS Kitten 10 |
 | AlmaLinux-10 | AlmaLinux OS 10 |
-| RockyLinux-8 | Rocky Linux 8 |
-| RockyLinux-9 | Rocky Linux 9 |
-| RockyLinux-10 | Rocky Linux 10 |
 | archlinux | Arch Linux |
+| FedoraLinux-45 | Fedora Linux 45 |
+| FedoraLinux-44 | Fedora Linux 44 |
+| eLxr | eLxr 12.12.0.0 GNU/Linux |
+| AzureLinux-4 | Azure Linux 4 |
+| OracleLinux_7_9 | Oracle Linux 7.9 |
+| OracleLinux_8_10 | Oracle Linux 8.10 |
+| OracleLinux_9_5 | Oracle Linux 9.5 |
+| SUSE-Linux-Enterprise-15-SP6 | SUSE Linux Enterprise 15 SP6 |
 
-Catalog source: `test/fixtures/wsl-list-online.txt` (captured 2026-11-23).
+Catalog source: `test/fixtures/wsl-list-online.txt` (from Microsoft's published `DistributionInfo.json`, 2026-12-28).
 
 ### Unattended setup and the distro list (`/auto`, `/list`)
 
@@ -80,7 +79,7 @@ wsl-setup.bat /auto Ubuntu-24.04 /user dev /tools yes
 wsl-setup.bat /list
 ```
 
-- **`/auto <Distro>`** installs that distro, creates the account, installs the dev tools when asked, then runs `selfcheck.ps1` and prints one `PASS`/`WARN`/`FAIL` line per check: the distro answers, the account exists with a home and bash, plain `wsl` opens as that user, passwordless sudo works, systemd is running, and Node/Docker/gh exist when `/tools yes` asked for them. The distro name is checked against the live list first, so a typo stops before anything is installed.
+- **`/auto <Distro>`** installs that distro, creates the account, installs the dev tools when asked, then runs `selfcheck.ps1` and prints one `PASS`/`WARN`/`FAIL` line per check: the distro answers, the account exists with a home and bash, plain `wsl` opens as that user, passwordless sudo works, systemd is running, and Node/Docker/gh exist when `/tools yes` asked for them. The distro is restarted first, so systemd and the Docker service are really up. The distro name is checked against the live list first, so a typo stops before anything is installed.
 - **`/user <name>`** is the Linux account (same rules as the prompt: lowercase letters, digits, `-`, `_`).
 - **`/tools yes|no`** runs `setup-dev-tools.sh` without asking (`yes` is the default). **`/no-restart-prompt`** reports a needed restart and exits instead of offering to schedule one.
 - The password comes from `WSL_SETUP_PASS_B64` when it is set — the same base64 text the masked prompt produces, e.g. `[Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes('...'))` — so an unattended run types nothing. Without it, `/auto` asks once with the usual masked prompt. It is never stored or logged.

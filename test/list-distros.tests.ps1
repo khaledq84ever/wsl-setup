@@ -152,6 +152,18 @@ $r = Invoke-Lister @('-WslExe', $fakeNo, '-WslArgs', $f, '-MarkInstalled')
 if ($r.Code -eq 0 -and -not ($r.Rows -match '\|installed')) { Ok }
 else { Bad "a failed --list --quiet changed the list: $($r.Rows -join ' / ')" }
 
+Write-Host '=== LIST-DISTROS: the recommended distro first ==='
+function Test-First([string]$label, [string[]]$names, [string]$want) {
+    $f = Write-Case $label ("NAME            FRIENDLY NAME`n" + (($names | ForEach-Object { "$_            Friendly $_" }) -join "`n") + "`n") "`r`n" 'utf16'
+    $r = Invoke-Lister @('-WslExe', $fakeNo, '-WslArgs', $f, '-RecommendedFirst')
+    $got = @($r.Rows | ForEach-Object { ($_ -split '\|')[0] }) -join ' '
+    if ($r.Code -eq 0 -and $got -ceq $want) { Ok } else { Bad "${label}: [$got], want [$want]" }
+}
+Test-First 'rec-ubuntu'  @('AlmaLinux-9', 'Debian', 'Ubuntu-26.04', 'Ubuntu', 'archlinux') 'Ubuntu AlmaLinux-9 Debian Ubuntu-26.04 archlinux'
+Test-First 'rec-version' @('AlmaLinux-9', 'Debian', 'Ubuntu-24.04', 'Ubuntu-26.04') 'Ubuntu-26.04 AlmaLinux-9 Debian Ubuntu-24.04'
+Test-First 'rec-debian'  @('AlmaLinux-9', 'Debian', 'archlinux') 'Debian AlmaLinux-9 archlinux'
+Test-First 'rec-none'    @('AlmaLinux-9', 'archlinux') 'AlmaLinux-9 archlinux'
+
 Remove-TestDir
 Write-Host "LIST-DISTROS RESULTS: $script:pass passed, $script:fail failed"
 exit ([int]($script:fail -ne 0))

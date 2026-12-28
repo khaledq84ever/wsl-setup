@@ -83,6 +83,9 @@ LIST = [
  # The offline catalog and the installed marks also feed the one-click menu.
  ("fallback branch disabled", "if ($Fallback) {", "if ($false) {"),
  ("a cached catalog entry removed", "    'Ubuntu|Ubuntu',\n", ""),
+ ("recommended distro not moved", "if ($best) {", "if ($false) {"),
+ ("oldest Ubuntu recommended", "Sort-Object Name -Descending", "Sort-Object Name"),
+ ("no Debian when there is no Ubuntu", "$_.Name -eq 'Debian'", "$_.Name -eq 'NoSuchDistro'"),
  ("installed lookup dropped", "if ($MarkInstalled) { $installed = @(Get-InstalledNames) }", "if ($false) { $installed = @(Get-InstalledNames) }"),
  ("installed match made case-sensitive", "$installed -contains $r.Name", "$installed -ccontains $r.Name"),
  ("every distro marked installed", "if ($installed.Count -gt 0 -and ($installed -contains $r.Name))", "if ($true)"),
@@ -217,8 +220,10 @@ RESUME = [
 ]
 
 SELFCHECK = [
- ("distro answer not checked", "$r = Run @('-d', $Distro, '-u', 'root', '--', 'true')\nif ($r.Code -eq 0) {", "$r = Run @('-d', $Distro, '-u', 'root', '--', 'true')\nif ($true) {"),
+ ("distro answer not checked", "if ($r.Code -eq 0) { Show 'PASS' \"$Distro answers\" }", "if ($true) { Show 'PASS' \"$Distro answers\" }"),
  ("account check not a failure", "else { Show 'FAIL' \"the account $User does not exist\" }", "else { Show 'WARN' \"the account $User does not exist\" }"),
+ ("node looked up in a non-interactive shell", "'bash', '-lic'", "'bash', '-lc'"),
+ ("PS51: stderr of a check is fatal", "    $ErrorActionPreference = 'Continue'\n", ""),
  ("default user not compared", "if ($r.Code -eq 0 -and $r.Out -ceq $User) {", "if ($r.Code -eq 0) {"),
  ("sudo failure is a failure", "else { Show 'WARN' \"sudo asks for a password", "else { Show 'FAIL' \"sudo asks for a password"),
  ("systemd running not recognised", "$r.Out -ceq 'running'", "$r.Out -ceq 'no-such-state'"),
