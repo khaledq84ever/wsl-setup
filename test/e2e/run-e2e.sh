@@ -338,7 +338,7 @@ if [ "${SKIPPED:-0}" != 1 ]; then
     has 'The Linux username'
     has '[OK] Windows restarts in 30 seconds. Save your open work now.'
     has 'it continues with Ubuntu-24.04.'
-    [ "$(grep -c 'Restart now and continue automatically' "$OUT")" = 2 ] && ok || bad "a bad answer did not ask again"
+    [ "$(grep -o 'Restart now and continue automatically' "$OUT" | wc -l)" = 2 ] && ok || bad "a bad answer did not ask again"
     WANT_ENTRY="\"C:\\windows\\System32\\cmd.exe\" /c \"\"$(APPW)\" /resume Ubuntu-24.04\""
     GOT_ENTRY=$(cat "$WORK/runonce-y" 2>/dev/null || echo missing)
     [ "$(printf '%s' "$GOT_ENTRY" | tr '[:upper:]' '[:lower:]')" = "$(printf '%s' "$WANT_ENTRY" | tr '[:upper:]' '[:lower:]')" ] && ok || bad "RunOnce entry [$GOT_ENTRY], want [$WANT_ENTRY]"
