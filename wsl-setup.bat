@@ -338,6 +338,8 @@ set "wslUser="
 set "ONECLICK="
 echo.
 echo   Nothing was installed.
+echo.
+pause
 goto MENU
 
 REM --- Menu entry "Start WSL": the shipped start.bat opens the default
@@ -1089,8 +1091,8 @@ wsl.exe -d !selectedName! -- bash "!DEVTMP!"
 set "devResult=!errorlevel!"
 wsl.exe -d !selectedName! -- rm -f "!DEVTMP!" >nul 2>&1
 if not "!devResult!"=="0" (
-    echo %CLR_YELLOW%[WARN]%CLR_RESET% Dev-tools setup reported an error above. You can re-run it
-    echo        anytime inside WSL with: bash setup-dev-tools.sh
+    echo %CLR_YELLOW%[WARN]%CLR_RESET% Dev-tools setup reported an error above. To try again, run
+    echo        start.bat ^(it opens WSL in this folder^) and type: bash setup-dev-tools.sh
     REM  Do not let the self-check then report the same problem as a failure.
     if defined ONECLICK_FINISH set "SELFCHECK_TOOLS=no"
     REM  But the run did not go through cleanly either.
@@ -1108,7 +1110,8 @@ goto ASKAGAIN
 :DEVCOPYFAIL
 echo %CLR_YELLOW%[WARN]%CLR_RESET% Could not copy setup-dev-tools.sh into !selectedFriendly! - dev tools
 echo        were NOT installed. Your WSL account itself is set up fine. To install
-echo        them later, run inside WSL: bash setup-dev-tools.sh
+echo        them later, run start.bat ^(it opens WSL in this folder^) and type:
+echo        bash setup-dev-tools.sh
 if defined DEVTMP wsl.exe -d !selectedName! -- rm -f "!DEVTMP!" >nul 2>&1
 echo.
 if defined AUTO_MODE (

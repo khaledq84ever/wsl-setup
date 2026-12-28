@@ -800,6 +800,7 @@ E2E_NOARGS=1 run_scenario oneclick-cancel '{"installed":[],"online":"utf16"}' "[
   [\"Install which distro [1]: \", \"\"],
   [$USER, \"dev\"], [\"@PASSWORD\", $PWJ],
   [\"Press Enter to start, or type n to cancel: \", \"n\"],
+  [\"Nothing was installed.\", null], [$KEY, \"\"],
   [$MENU, \"0\"], [\"Done.\", null], [$KEY, \"\"]]"
 has 'Nothing was installed.'
 [ -z "$(calls installs)" ] && ok || bad "cancel installed [$(calls installs)]"
