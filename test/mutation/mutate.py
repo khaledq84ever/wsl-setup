@@ -31,7 +31,7 @@ repo = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 pwsh = os.environ.get("PWSH", "pwsh")
 PS51 = os.path.basename(pwsh).lower().replace(".exe", "") == "powershell"
 
-PROBE = "    & $WslExe -d $Distro -u root -- true 2>$null | Out-Null\n    if ($LASTEXITCODE -eq 0) { Write-Progress -Activity done -Completed; exit 0 }\n"
+PROBE = "    if (Test-Ready ([Math]::Max(1, $TimeoutSec - $elapsed) * 1000)) { Write-Progress -Activity done -Completed; exit 0 }\n"
 REBOOT = ("    foreach ($k in $RebootKeys) {\n        if (Test-Path -LiteralPath $k -ErrorAction SilentlyContinue) {\n"
           "            Write-Progress -Activity done -Completed\n            exit 2\n        }\n    }\n")
 WAIT = [
@@ -40,12 +40,13 @@ WAIT = [
  ("C restart pending: exit 2 -> exit 0", "            exit 2\n", "            exit 0\n"),
  ("D gave up: exit 1 -> exit 0", "-Completed\nexit 1\n", "-Completed\nexit 0\n"),
  ("E gave up: exit 1 -> exit 2", "-Completed\nexit 1\n", "-Completed\nexit 2\n"),
- ("F probe result inverted (-eq 0 -> -ne 0)", "$LASTEXITCODE -eq 0", "$LASTEXITCODE -ne 0"),
- ("G negative probe result counts as ready (-eq 0 -> -le 0)", "$LASTEXITCODE -eq 0", "$LASTEXITCODE -le 0"),
+ ("F probe result inverted (-eq 0 -> -ne 0)", "$p.ExitCode -eq 0", "$p.ExitCode -ne 0"),
+ ("WIN: G negative probe result counts as ready (-eq 0 -> -le 0)", "$p.ExitCode -eq 0", "$p.ExitCode -le 0"),
  ("H restart check before the probe (ready distro + pending key -> 2)", PROBE + REBOOT, REBOOT + PROBE),
  ("I restart check removed", REBOOT, ""),
- ("J never gives up (timeout break removed)", "    if ($elapsed -ge $TimeoutSec) { break }\n", ""),
- ("K gives up at once (-ge -> -lt)", "$elapsed -ge $TimeoutSec", "$elapsed -lt $TimeoutSec"),
+ ("J never gives up (timeout break removed)", "    if (((Get-Date) - $started).TotalSeconds -ge $TimeoutSec) { break }\n", ""),
+ ("K gives up at once (-ge -> -lt)", ".TotalSeconds -ge $TimeoutSec", ".TotalSeconds -lt $TimeoutSec"),
+ ("L a hanging wsl.exe is waited for", "$p.WaitForExit($Ms)", "$p.WaitForExit(-1)"),
 ]
 
 INSTALL = [
@@ -207,6 +208,8 @@ RESUME = [
  ("distro name not checked", "if ($Distro -cnotmatch '^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$') {", "if ($false) {"),
  ("distro name check not anchored", "'^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$'", "'[A-Za-z0-9][A-Za-z0-9._-]{0,63}'"),
  ("distro name check case-insensitive dash rule loosened", "'^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$'", "'^[A-Za-z0-9._-]{1,64}$'"),
+ ("other account never mentioned", "$ThisUser -ne $SignedInUser", "$false"),
+ ("same account warned about", "$ThisUser -ne $SignedInUser", "$true"),
  ("% in path allowed", " -or $BatPath.Contains('%')", ""),
  ("relative path allowed", " -or -not ($BatPath -match '^[A-Za-z]:\\\\|^\\\\\\\\')", ""),
  ("no 260-character limit", "if ($cmd.Length -gt 260) {", "if ($false) {"),

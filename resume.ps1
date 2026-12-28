@@ -37,7 +37,8 @@ WSL_SETUP_RESUME_MODE and WSL_SETUP_RESUME_ARGS.
 -RunOnceKey / -StoreFile / -ShutdownExe / -DelaySec exist for the tests
 (test/resume.tests.ps1). The end-to-end tests cannot pass parameters and use
 WSL_SETUP_RUNONCE_KEY, WSL_SETUP_RUNONCE_FILE (a plain file instead of the
-registry - Linux has none) and WSL_SETUP_SHUTDOWN_EXE. Unset in normal use.
+registry - Linux has none) and WSL_SETUP_SHUTDOWN_EXE. WSL_SETUP_THIS_USER and
+WSL_SETUP_SIGNED_IN_USER replace the account lookup. Unset in normal use.
 #>
 param(
     [Parameter(Mandatory)] [ValidateSet('Restart', 'Clear', 'Show')] [string]$Action,
@@ -50,7 +51,9 @@ param(
     [string]$StoreFile = $env:WSL_SETUP_RUNONCE_FILE,
     [string]$ShutdownExe = $(if ($env:WSL_SETUP_SHUTDOWN_EXE) { $env:WSL_SETUP_SHUTDOWN_EXE } else {
         $(if ($env:SystemRoot) { $env:SystemRoot } else { 'C:\Windows' }) + '\System32\shutdown.exe' }),
-    [int]$DelaySec = 30
+    [int]$DelaySec = 30,
+    [string]$ThisUser = $env:WSL_SETUP_THIS_USER,
+    [string]$SignedInUser = $env:WSL_SETUP_SIGNED_IN_USER
 )
 $ErrorActionPreference = 'Stop'
 $ValueName = 'WslSetupResume'
@@ -139,4 +142,14 @@ Say '[OK]' Green @("Windows restarts in $DelaySec seconds. Save your open work n
                    'You will type the Linux username and password again - they are never saved.',
                    'Changed your mind? Run  shutdown /a  in a terminal to cancel the restart;',
                    'the tool then opens at your next sign-in instead (close it if you like).')
+
+# RunOnce and distros belong to one Windows account. When a standard user
+# approves the UAC prompt with an administrator's password, this window runs
+# as that administrator, and nothing would open for the person signing in.
+if (-not $ThisUser) { try { $ThisUser = [Security.Principal.WindowsIdentity]::GetCurrent().Name } catch { } }
+if (-not $SignedInUser) { try { $SignedInUser = [string](Get-CimInstance Win32_ComputerSystem -ErrorAction Stop).UserName } catch { } }
+if ($ThisUser -and $SignedInUser -and $ThisUser -ne $SignedInUser) {
+    Say '[WARN]' Yellow @("This window runs as $ThisUser, but $SignedInUser is signed in to Windows.",
+                          "The setup continues by itself only when $ThisUser signs in.")
+}
 exit 0

@@ -585,6 +585,21 @@ if [ "${SKIPPED:-0}" != 1 ]; then
 fi
 end_scenario
 
+echo "=== E2E 12-badopt: a mistyped option -> refused, nothing done ==="
+E2E_ARGS="/auto Debian /user dev /tool no" WSL_SETUP_PASS_B64="$PW_B64" \
+run_scenario "badopt" '{"installed":["Debian"],"online":"utf16"}' "[]"
+if [ "${SKIPPED:-0}" != 1 ]; then
+    has '"/tool" is not an option of this tool.'
+    [ ! -s "$ST/calls.jsonl" ] && ok || bad "went on and called wsl.exe"
+fi
+end_scenario
+
+echo "=== E2E 12-auto-novalue: /auto without a distro name -> says so ==="
+E2E_ARGS="/auto /user dev" WSL_SETUP_PASS_B64="$PW_B64" \
+run_scenario "auto-novalue" '{"installed":["Debian"],"online":"utf16"}' "[]"
+if [ "${SKIPPED:-0}" != 1 ]; then has '/auto needs a distro name'; fi
+end_scenario
+
 echo "=== E2E 12-auto-root: /user root -> refused before anything is installed ==="
 E2E_ARGS="/auto Ubuntu-24.04 /user root" WSL_SETUP_PASS_B64="$PW_B64" \
 run_scenario "auto-root" '{"installed":[],"online":"utf16"}' "[]"
@@ -692,6 +707,28 @@ has '[OK] Dev-tools setup finished.'
 has 'Default Distribution: Ubuntu'
 [ "$(calls installs)" = "Ubuntu" ] && ok || bad "installed [$(calls installs)], want Ubuntu"
 [ "$(calls setdefault)" = "Ubuntu" ] && ok || bad "default [$(calls setdefault)]"
+end_scenario
+
+echo "=== E2E 13-oneclick-another: one-click, then another distro -> asks about dev tools again ==="
+E2E_NOARGS=1 \
+run_scenario "oneclick-another" '{"installed":[],"online":"utf16"}' "[
+  [\"Install which distro [1]: \", \"\"], [$USER, \"dev\"], [\"@PASSWORD\", $PWJ], [\"or type n to cancel: \", \"\"],
+  [\"every check passed\", null], [$MENU, \"2\"], [$MENU, \"3\"], [$USER, \"dev\"], [\"@PASSWORD\", $PWJ], [$SUDOQ, \"2\"],
+  [\"Registration complete.\", null], [$KEY, \"\"], [$DEV, \"n\"], [$MENU, \"0\"], [\"Done.\", null], [$KEY, \"\"]]"
+if [ "${SKIPPED:-0}" != 1 ]; then
+    [ "$(grep -c 'Granting passwordless sudo' "$OUT")" = 1 ] && ok || bad "says passwordless sudo in password mode"
+fi
+end_scenario
+
+echo "=== E2E 13-oneclick-toolfail: dev tools fail -> not 'every check passed' ==="
+E2E_NOARGS=1 \
+run_scenario "oneclick-toolfail" '{"installed":[],"online":"utf16","devtools_fail":true}' "[
+  [\"Install which distro [1]: \", \"\"], [$USER, \"dev\"], [\"@PASSWORD\", $PWJ], [\"or type n to cancel: \", \"\"],
+  [\"Dev-tools setup reported an error\", null], [$MENU, \"0\"], [\"Done.\", null], [$KEY, \"\"]]"
+if [ "${SKIPPED:-0}" != 1 ]; then
+    grep -qF 'every check passed' "$OUT" && bad "claims every check passed" || ok
+    has 'Setup finished, with the warnings above.'
+fi
 end_scenario
 
 echo "=== E2E 13-oneclick-menu: typing 0 at the distro prompt returns to the classic menu ==="

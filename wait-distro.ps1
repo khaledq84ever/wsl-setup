@@ -25,21 +25,37 @@ param(
         @('HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing\RebootPending') })
 )
 
+# One probe. A WSL that hangs must not hang this script: the probe gets the
+# time that is left, then only the waiting wsl.exe is stopped, not the distro.
+function Test-Ready([int]$Ms) {
+    $psi = New-Object System.Diagnostics.ProcessStartInfo
+    $psi.FileName = $WslExe
+    $psi.Arguments = "-d $Distro -u root -- true"
+    $psi.UseShellExecute = $false
+    $psi.RedirectStandardOutput = $true
+    $psi.RedirectStandardError = $true
+    $psi.CreateNoWindow = $true
+    try { $p = [System.Diagnostics.Process]::Start($psi) } catch { return $false }
+    [void]$p.StandardOutput.ReadToEndAsync()   # drained, not shown
+    [void]$p.StandardError.ReadToEndAsync()
+    if (-not $p.WaitForExit($Ms)) { try { $p.Kill() } catch { }; return $false }
+    return ($p.ExitCode -eq 0)
+}
+
 $started = Get-Date
 while ($true) {
     $elapsed = [int]((Get-Date) - $started).TotalSeconds
     $pct = [Math]::Min(100, [Math]::Round($elapsed / $TimeoutSec * 100))
     Write-Progress -Activity "Waiting for $Distro to finish initializing" `
         -Status "$elapsed sec / $TimeoutSec sec (first-time boot can take a while)" -PercentComplete $pct
-    & $WslExe -d $Distro -u root -- true 2>$null | Out-Null
-    if ($LASTEXITCODE -eq 0) { Write-Progress -Activity done -Completed; exit 0 }
+    if (Test-Ready ([Math]::Max(1, $TimeoutSec - $elapsed) * 1000)) { Write-Progress -Activity done -Completed; exit 0 }
     foreach ($k in $RebootKeys) {
         if (Test-Path -LiteralPath $k -ErrorAction SilentlyContinue) {
             Write-Progress -Activity done -Completed
             exit 2
         }
     }
-    if ($elapsed -ge $TimeoutSec) { break }
+    if (((Get-Date) - $started).TotalSeconds -ge $TimeoutSec) { break }
     Start-Sleep -Seconds $IntervalSec
 }
 Write-Progress -Activity done -Completed

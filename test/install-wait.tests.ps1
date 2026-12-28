@@ -73,12 +73,22 @@ $r = Run $wait @('-Distro', 'Debian', '-WslExe', $never, '-TimeoutSec', '2', '-I
 if ($r.Code -eq 2) { Ok } else { Bad "reboot pending: exit $($r.Code), want 2" }
 
 # wsl.exe exits with -1 for its own errors (distro not found, service
-# failure). A /bin/sh fake cannot produce a negative code, a PowerShell one
-# can: -1 is a failed probe, never "ready".
-$minus1 = Join-Path $tmp 'wsl-minus1.ps1'
-Set-Content -LiteralPath $minus1 -Value 'exit -1'
+# failure). Only Windows has negative exit codes, a .cmd can
+# return one: -1 is a failed probe, never "ready".
+if ($onWindows) {
+$minus1 = Join-Path $tmp 'wsl-minus1.cmd'
+Set-Content -LiteralPath $minus1 -Value '@exit /b -1'
 $r = Run $wait @('-Distro', 'Debian', '-WslExe', $minus1, '-TimeoutSec', '1', '-IntervalSec', '0.2', '-RebootKeys', (Join-Path $tmp 'no-such-key'))
 if ($r.Code -eq 1) { Ok } else { Bad "probe exits -1: exit $($r.Code), want 1 (not ready)" }
+}
+
+# WSL itself hangs: give up in time, and still see a pending restart.
+$hangs = New-Fake 'wsl-hangs' 'exec sleep 40'
+foreach ($c in @(@('hang', (Join-Path $tmp 'no-such-key'), 1), @('hang, restart pending', $key, 2))) {
+    $sw = [Diagnostics.Stopwatch]::StartNew()
+    $r = Run $wait @('-Distro', 'Debian', '-WslExe', $hangs, '-TimeoutSec', '2', '-IntervalSec', '0.2', '-RebootKeys', $c[1])
+    if ($r.Code -eq $c[2] -and $sw.Elapsed.TotalSeconds -lt 20) { Ok } else { Bad "$($c[0]): exit $($r.Code) after $([int]$sw.Elapsed.TotalSeconds)s, want $($c[2])" }
+}
 
 # A distro that answers is ready, whatever Windows says about a restart: the
 # pending-restart key (set by any unrelated Windows update) must only be

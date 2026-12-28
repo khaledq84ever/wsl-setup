@@ -202,6 +202,19 @@ def check_sudo_password(distro):
         check(rc == 0 and o.endswith("0"), f"sudo with the password after {extra}: rc={rc} {o!r}")
 
 
+def check_system_account(distro):
+    """A system account as /user is refused and stays exactly as it was."""
+    print("=== REAL WSL system account: /user daemon ===", flush=True)
+    state = lambda: [wsl(distro, "root", "sh", "-c", c)[1] for c in ("grep ^daemon: /etc/shadow", "cat /etc/wsl.conf", "ls /etc/sudoers.d")]
+    before = state()
+    con = Console(["cmd.exe", "/c", os.path.join(REPO, "wsl-setup.bat"), "/auto", distro, "/user", "daemon", "/tools", "no"], REPO,
+                  dict(os.environ, WSL_SETUP_PASS_B64=base64.b64encode(PW.encode()).decode()))
+    err = con.drive([["Creating the Linux user failed", None, 300]])
+    out = con.text()
+    check(err is None and '"daemon" is a system account' in out, f"not refused: {err} {out[-1500:]}")
+    check(before[0].startswith("daemon:") and state() == before, f"something changed: {before} -> {state()}")
+
+
 def check_launcher():
     """The shipped start.bat opens the default distro as the new user.
     (The runner is already admin, so its UAC branch is not exercised here.)"""
@@ -294,6 +307,7 @@ def main():
             shown.append((rnd, out))
     check_auto(distro)
     check_sudo_password(distro)
+    check_system_account(distro)
     check_launcher()
     check_diag(distro)
     check_manage(distro)
