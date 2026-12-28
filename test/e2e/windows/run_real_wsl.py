@@ -308,6 +308,13 @@ def check_legacy(distro):
 def main():
     distro = os.environ.get("WSL_DISTRO", "Debian")
     print(f"registered before the test: {registered()}", flush=True)
+    # WSL_LEGACY_DISTRO: only this check, in its own CI job (see test.yml).
+    legacy = os.environ.get("WSL_LEGACY_DISTRO")
+    if legacy:
+        check(legacy not in registered(), f"{legacy} is there already - nothing would be tested")
+        check_legacy(legacy)
+        print(f"\n REAL WSL RESULTS: {passed} passed, {failed} failed", flush=True)
+        sys.exit(1 if failed else 0)
     shown = []
     for rnd in ("first-run", "re-run"):
         dev_tools = rnd == "re-run"   # round 2 also installs the dev tools for real
@@ -325,7 +332,6 @@ def main():
     check_launcher()
     check_diag(distro)
     check_manage(distro)
-    check_legacy(os.environ.get("WSL_LEGACY_DISTRO", "OracleLinux_9_5"))
     for rnd, out in shown:
         print(f"----- {rnd} console -----\n{out}\n-----")
     print(f"\n REAL WSL RESULTS: {passed} passed, {failed} failed", flush=True)
