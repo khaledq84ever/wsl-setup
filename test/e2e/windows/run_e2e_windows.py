@@ -678,6 +678,29 @@ def main():
         drop_runonce()
         if failed > before: shown.append(st)
 
+        print("=== WIN E2E 5-first-ever: features only, exit 0 -> /auto returns 'restart' without waiting ===", flush=True)
+        st, out = run_scenario("auto-first-ever", {"installed": [], "online": "utf16", "features_only": True}, [],
+                               work, bindir, bash,
+                               args=("/auto", "Ubuntu-24.04", "/user", "dev", "/tools", "no", "/no-restart-prompt"),
+                               extra_env=resume_env("first", WSL_SETUP_PASS_B64=PW_B64,
+                                                    WSL_SETUP_REBOOT_KEYS=os.path.join(work, "no-such-key")))
+        before = failed
+        check("Windows needs a restart to finish enabling WSL." in out, "restart not reported")
+        check("Restart Windows, then run the same /auto command again." in out, "restart notice missing")
+        check("to finish initializing" not in out, "waited for a distro that is not there")
+        check(runonce_value() is None, "scheduled a restart despite /no-restart-prompt")
+        if failed > before: shown.append(st)
+
+        print("=== WIN E2E 5-auto-badpass: a plain or UTF-16 password -> refused before the install ===", flush=True)
+        for bad_pw in ("my plain pass!", base64.b64encode("secret".encode("utf-16-le")).decode()):
+            st, out = run_scenario("auto-badpass-" + str(len(bad_pw)), {"installed": [], "online": "utf16"}, [], work, bindir, bash,
+                                   args=("/auto", "Ubuntu-24.04", "/user", "dev", "/tools", "no"),
+                                   extra_env={"WSL_SETUP_PASS_B64": bad_pw})
+            before = failed
+            check("is not the base64 of a UTF-8 password" in out, "not refused")
+            check(installs(st) == [] and bad_pw not in out, f"installed {installs(st)}, or showed the password")
+            if failed > before: shown.append(st)
+
         print("=== WIN E2E 5-auto-reboot: restart pending -> RunOnce repeats the /auto command + restart ===", flush=True)
         drop_runonce()
         st, out = run_scenario("auto-reboot", {"installed": [], "online": "utf16", "never_ready": True}, [],

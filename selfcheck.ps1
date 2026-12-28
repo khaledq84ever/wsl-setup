@@ -102,7 +102,8 @@ if ($Tools -eq 'yes') {
         if ($r.Code -eq 0) { Show 'PASS' "$name answers" }
         else { Show 'FAIL' "$name is missing or does not start" }
     }
-    $r = Run @('-d', $Distro, '-u', $User, '--', 'docker', 'run', '--rm', 'hello-world')
+    # timeout: a stalled download must not hang an unattended run.
+    $r = Run @('-d', $Distro, '-u', $User, '--', 'timeout', '180', 'docker', 'run', '--rm', 'hello-world')
     if ($r.Code -eq 0) { Show 'PASS' 'Docker can run a container' }
     else { Show 'WARN' 'Docker is installed but cannot run a container yet (network, or systemd not up)' }
 }

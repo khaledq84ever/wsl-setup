@@ -778,6 +778,9 @@ if "!alreadyInstalled!"=="0" (
     REM  code, and prints wsl.exe's output itself if the install fails.
     powershell -NoProfile -ExecutionPolicy Bypass -File "!SELF_DIR!install-distro.ps1" -Distro "!selectedName!" -Friendly "!selectedFriendly!"
     set "installResult=!errorlevel!"
+    REM  4: only the Windows features were turned on, the distro comes after
+    REM  the restart. Waiting for it now would be pointless.
+    if "!installResult!"=="4" goto WAITREBOOT
 
     if not "!installResult!"=="0" (
         echo %CLR_RED%[ERROR]%CLR_RESET% wsl.exe --install failed for "!selectedName!" - output above.
@@ -817,12 +820,11 @@ REM  Restart pending: offer to restart now and continue by itself after the
 REM  next sign-in. The credentials are cleared first - they are never kept
 REM  for after the restart, the user types them again.
 :WAITREBOOT
-echo %CLR_RED%[ERROR]%CLR_RESET% Windows needs a restart to finish enabling WSL.
-echo         A pending-restart flag was detected - !selectedFriendly! cannot
-echo         finish starting until you reboot. Restart your PC, then run
-echo         this tool again and pick the same option - it will pick up
-echo         where it left off.
-echo         For help, choose 3 in the main menu: it saves a report you can send.
+echo %CLR_YELLOW%[RESTART]%CLR_RESET% Windows needs a restart to finish enabling WSL.
+echo         This is normal the first time WSL is set up on a PC.
+echo         !selectedFriendly! cannot start before that. After the
+echo         restart, run this tool again and pick the same option - it
+echo         will pick up where it left off.
 call :CLEARCREDS
 if defined AUTO_MODE goto AUTORESTART
 call :OFFERRESTART
@@ -1295,12 +1297,22 @@ if not defined PASS_B64 (
     set "AUTOREASON=Could not read the Linux password. Set WSL_SETUP_PASS_B64 for unattended runs."
     goto AUTOFAIL
 )
+REM  Checked before the distro is downloaded: a plain password, or base64 of
+REM  UTF-16 text, would otherwise fail or set another password at the end.
+REM  Line breaks at the end are fine, the shell drops them.
+powershell -NoProfile -Command "try { $t = (New-Object Text.UTF8Encoding $false, $true).GetString([Convert]::FromBase64String($env:PASS_B64)).TrimEnd([char]10) } catch { exit 1 }; if ($t.Length -eq 0 -or $t -match '[\x00-\x1f\x7f]') { exit 1 }; exit 0"
+if not "!errorlevel!"=="0" (
+    set "AUTOREASON=WSL_SETUP_PASS_B64 is not the base64 of a UTF-8 password. The README shows how to make it."
+    goto AUTOFAIL
+)
 set "wslUser=!AUTO_USER!"
 
 if "!alreadyInstalled!"=="0" (
     echo Installing !selectedFriendly! ...
     powershell -NoProfile -ExecutionPolicy Bypass -File "!SELF_DIR!install-distro.ps1" -Distro "!selectedName!" -Friendly "!selectedFriendly!"
-    if not "!errorlevel!"=="0" (
+    set "installResult=!errorlevel!"
+    if "!installResult!"=="4" goto WAITREBOOT
+    if not "!installResult!"=="0" (
         set "AUTOREASON=wsl.exe --install failed for !selectedName!."
         goto AUTOFAIL
     )

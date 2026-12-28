@@ -99,7 +99,7 @@ Test-Sc 'systemd degraded' @('-Distro', 'Dev', '-User', 'dev', '-Tools', 'no') 0
 Clear-Knobs
 
 Write-Host '=== SELFCHECK: Docker installed but cannot run -> WARN ==='
-With-Knobs @{ FAIL_MATCH = 'docker run' }
+With-Knobs @{ FAIL_MATCH = 'timeout 180 docker run' }
 Test-Sc 'docker cannot run' @('-Distro', 'Dev', '-User', 'dev', '-Tools', 'yes') 0 @(
     'PASS|docker answers',
     'WARN|Docker is installed but cannot run a container yet') @('[FAIL]')

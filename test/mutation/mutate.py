@@ -52,13 +52,20 @@ WAIT = [
 INSTALL = [
  ("--web-download dropped", "'--no-launch', '--web-download')", "'--no-launch')"),
  ("--no-launch dropped", "'-d', $Distro, '--no-launch', ", "'-d', $Distro, "),
+ ("missing distro reported as installed", "    } else {\n        $code = 4\n", "    } else {\n        $code = 0\n"),
+ ("registration never checked", "return ($names -contains $Distro)", "return $true"),
+ ("registration check case-sensitive", "$names -contains $Distro", "$names -ccontains $Distro"),
+ ("wsl.exe's own 4 taken for a restart", "if ($code -eq 4) { $code = 1 }", ""),
+ ("legacy launcher opened interactively", "@('install', '--root')", "@('install')"),
+ ("legacy launcher not checked afterwards", "if ($code -eq 0 -and -not (Test-Registered)) {\n        Write-Host", "if ($false) {\n        Write-Host"),
+ ("legacy failure hidden", "is not registered.\"\n        return 1\n    }\n    return $code", "is not registered.\"\n        return 1\n    }\n    return 0"),
+ ("legacy without a package runs the launcher anyway", " -and (Test-Path -LiteralPath (Join-Path $AppsDir $Legacy[$Distro]))", ""),
  ("exit code replaced by 0", "exit $code\n", "exit 0\n"),
  ("failure details shown on success instead of failure", "if ($code -ne 0) {", "if ($code -eq 0) {"),
  ("UTF-16 log not cleaned of NULs", "return ([string]$text) -replace \"`0\", ''", "return ([string]$text)"),
- ("wsl.exe cannot be started: exit 1 -> exit 0", "-ErrorAction SilentlyContinue\n    exit 1\n", "-ErrorAction SilentlyContinue\n    exit 0\n"),
+ ("wsl.exe cannot be started: exit 1 -> exit 0", "$($_.Exception.Message)\"\n        return 1\n", "$($_.Exception.Message)\"\n        return 0\n"),
  ("log files left behind after a run", "Remove-Item -LiteralPath $outLog, $errLog -ErrorAction SilentlyContinue\nexit $code", "exit $code"),
- ("log files left behind when wsl.exe cannot be started", "    Remove-Item -LiteralPath $outLog, $errLog -ErrorAction SilentlyContinue\n    exit 1", "    exit 1"),
- ("PS51: .Handle not touched (exit code lost)", "$null = $proc.Handle\n", ""),
+ ("PS51: .Handle not touched (exit code lost)", "    $null = $proc.Handle\n", ""),
  # Three guards cover the same 5.1 quirk (Get-Content -Raw of an empty file
  # is $null); removing any one alone changes nothing, so all three go.
  ("PS51: empty log handled as $null (all three guards removed)", [
